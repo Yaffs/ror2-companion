@@ -1,0 +1,50 @@
+name: Publish Companion release
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test and package
+        id: package
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd ror2_companion
+          python -m unittest -v
+          python -m compileall -q .
+          VERSION=$(python -c 'import updater; print(updater.VERSION)')
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          TAG="v$VERSION"
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            [[ "$GITHUB_REF_NAME" == "$TAG" ]]
+          else
+            [[ "$GITHUB_REF" == refs/heads/main ]]
+          fi
+          cd ..
+          mkdir -p dist
+          ZIP="dist/RoR2_Companion_$TAG.zip"
+          zip -qr "$ZIP" ror2_companion -x '*/__pycache__/*' '*/bin/*' '*/obj/*' '*/dist/*' '*/build/*' '*.pyc'
+          unzip -t "$ZIP"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "zip=$ZIP" >> "$GITHUB_OUTPUT"
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.package.outputs.tag }}
+          ZIP: ${{ steps.package.outputs.zip }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release already exists; increment version before publishing."
+            exit 1
+          fi
+          gh release create "$TAG" "$ZIP" --target "$GITHUB_SHA" --title "RoR2 Companion $TAG" --generate-notes --latest
