@@ -1,3 +1,5 @@
+0.2.3: Desktop rounded settings dashboard and telemetry activity history. Compatible with bridge 0.2.2; no bridge reinstall required. Unknown rule fields remain unknown; saving settings does not prove the game applied them. Activity is session-only.
+
 ROR2 COMPANION 0.2.2 — NATIVE HUD PREVIEW
 Update desktop app, close game, run Install_Bridge.bat again. Use the same game and Thunderstore BepInEx paths. Start modded. F8 toggles the native Unity HUD; desktop app is optional after saving settings. Rules are read from the lobby rulebook when available and active run. Unknown rule state is explicitly displayed. Rankings cover 31 supported items and are heuristic, not nearby pickup detection. Windows/game compilation and runtime not verified by release CI. The previous release is retained on GitHub.
 
