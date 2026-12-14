@@ -2,6 +2,7 @@ name: Publish Companion release
 on:
   workflow_dispatch:
   push:
+    branches: [main]
     tags:
       - 'v*'
 permissions:
@@ -44,7 +45,7 @@ jobs:
           ZIP: ${{ steps.package.outputs.zip }}
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "Release already exists; increment version before publishing."
-            exit 1
+            echo "Release already exists; nothing to publish."
+            exit 0
           fi
           gh release create "$TAG" "$ZIP" --target "$GITHUB_SHA" --title "RoR2 Companion $TAG" --generate-notes --latest
