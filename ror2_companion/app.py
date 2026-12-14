@@ -3,6 +3,7 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import ttk, messagebox, simpledialog
 import updater
+import launcher
 from telemetry import decode, display, changes, FIELDS
 
 ROOT = Path(os.environ.get('LOCALAPPDATA', str(Path.home()))) / 'Yaffs' / 'RoR2Companion'
@@ -168,6 +169,8 @@ class App:
             tk.Label(row,text=k.title(),bg=PANEL,fg=MUTED,font=('Segoe UI',10,'bold')).pack(anchor='w')
             lbl=tk.Label(row,textvariable=self.values[k],bg=PANEL,fg=FG,wraplength=290,justify='left',font=('Segoe UI',11))
             lbl.pack(anchor='w');self.field_labels[k]=lbl
+        self.hud_status=tk.StringVar(value='HUD: not verified')
+        tk.Label(right,textvariable=self.hud_status,bg=PANEL,fg=MUTED,wraplength=300,justify='left').pack(anchor='w',pady=6)
         self.button(right,'Install / update game bridge',self.install_bridge).pack(fill='x',pady=(12,6))
         self.button(right,'Open data folder',lambda:os.startfile(ROOT)).pack(fill='x')
         hist=Card(content);hist.grid(row=1,column=0,columnspan=2,sticky='ew',pady=(0,12))
@@ -181,6 +184,7 @@ class App:
         tk.Label(footer,text='F8  •  Toggle in-game HUD',bg=BG,fg=MUTED).pack(side='right')
         self.canvas=canvas;self.cards=(a,b,hist);self.nav_target='Overview'
         self.poll()
+        self.root.after(1200, lambda: self.update_check(automatic=True))
     def scroll(self,event):
         c=self.canvas
         bounds=c.bbox('all')
@@ -236,12 +240,15 @@ class App:
                     self.field_labels[k].configure(fg=ACCENT if v is not None else MUTED)
                 bridge=raw.get('bridge_version','legacy')
                 self.link.set('Live bridge • '+bridge)
+                self.hud_status.set('HUD: '+str(raw.get('hud_status','Old bridge — reinstall recommended')))
+                if raw.get('hud_error'): self.hud_status.set('HUD error: '+str(raw['hud_error']))
                 self.indicator.configure(bg='#164238',fg=ACCENT)
             self.heartbeat.set(f'Last packet {age:.1f}s ago  •  {self.packets} reads')
         except (OSError,ValueError,TypeError) as exc:
             if self.connected:self.log('Connection interrupted: '+str(exc))
             self.connected=False
             self.link.set('Waiting / stale bridge')
+            self.hud_status.set('HUD: no fresh game data')
             self.indicator.configure(bg='#443229',fg='#ffc78a')
             self.heartbeat.set('No fresh valid packet')
             for k in FIELDS:
@@ -267,13 +274,13 @@ class App:
         if messagebox.askyesno('Bridge','Close Risk of Rain 2 before continuing. Is it closed?',parent=self.root):
             try: os.startfile((Path(sys.executable).resolve().parent if getattr(sys,'frozen',False) else Path(__file__).resolve().parent)/'Install_Bridge.bat')
             except OSError as e: messagebox.showerror('Bridge',str(e),parent=self.root)
-    def update_check(self):
+    def update_check(self, automatic=False):
         if self.updating:
             return
         cfg = ROOT / 'update_repo.txt'
         initial = cfg.read_text().strip() if cfg.exists() else 'Yaffs/ror2-companion'
-        repo = simpledialog.askstring('GitHub updates', 'Public GitHub repository (owner/repository):',
-                                      initialvalue=initial, parent=self.root)
+        repo = initial if automatic else simpledialog.askstring('GitHub updates', 'Public GitHub repository (owner/repository):', initialvalue=initial, parent=self.root)
+        self.automatic_check=automatic
         if not repo:
             return
         cfg.write_text(repo.strip(), encoding='utf-8')
@@ -297,11 +304,11 @@ class App:
         self.updating = False
         if kind == 'error':
             self.status.set('Update check failed')
-            messagebox.showerror('Update', value, parent=self.root)
+            if not self.automatic_check: messagebox.showerror('Update', value, parent=self.root)
         elif kind == 'check':
             if value is None:
                 self.status.set('You are up to date')
-                messagebox.showinfo('Update', 'You are up to date.', parent=self.root)
+                if not self.automatic_check: messagebox.showinfo('Update', 'You are up to date.', parent=self.root)
                 return
             tag, asset = value
             self.status.set(f'Update found: {tag}')
@@ -321,11 +328,19 @@ class App:
             self.status.set('Update installed successfully')
             if messagebox.askyesno('Update', f'Update installed at {value}. Launch it now? Python is required.', parent=self.root):
                 try:
-                    subprocess.Popen(['py', '-3', str(value / 'app.py')], cwd=value)
+                    launcher.launch(value)
                     self.root.after_idle(self.root.destroy)
                 except OSError as exc:
                     messagebox.showerror('Update', str(exc), parent=self.root)
 
 
 if __name__ == '__main__':
+    newer=launcher.newest(ROOT,VERSION)
+    if newer:
+        try:
+            launcher.launch(newer)
+        except OSError as exc:
+            root=tk.Tk();root.withdraw();messagebox.showerror('Update launch',str(exc));root.destroy()
+        else:
+            sys.exit(0)
     App(tk.Tk()).root.mainloop()

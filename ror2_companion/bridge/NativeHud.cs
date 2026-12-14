@@ -18,6 +18,8 @@ public sealed class NativeHud {
     List<string> expansions = new List<string>(), artifacts = new List<string>();
     List<string> lines = new List<string>();
     public string RulesJson = "";
+    bool drawn;
+    public string Status { get { return !visible ? "Disabled in settings" : hiddenByHotkey ? "Hidden by F8" : !active ? "Waiting for active run" : drawn ? "Rendered in game" : "Waiting for Unity draw"; } }
     public NativeHud(string root) { settings = System.IO.Path.Combine(root, "hud.cfg"); }
     static object Member(object obj, string name) {
         if (obj == null) return null;
@@ -87,7 +89,7 @@ public sealed class NativeHud {
                 known = true;
             }
         } catch { known = false; }
-        RulesJson = ",\"phase\":"+Q(phase)+",\"difficulty\":"+Q(difficulty)+",\"rules_known\":"+(known?"true":"false")+",\"expansions\":"+Names(expansions)+",\"artifacts\":"+Names(artifacts)+",\"bridge_version\":\"0.2.2\"";
+        RulesJson = ",\"phase\":"+Q(phase)+",\"difficulty\":"+Q(difficulty)+",\"rules_known\":"+(known?"true":"false")+",\"expansions\":"+Names(expansions)+",\"artifacts\":"+Names(artifacts)+",\"bridge_version\":\"0.2.5\"";
         rulesKnown = known;
     }
     bool rulesKnown;
@@ -109,8 +111,8 @@ public sealed class NativeHud {
             }
         } catch(IOException) {}
     }
-    public void Clear() { active=false; }
-    public void Toggle() { hiddenByHotkey=!hiddenByHotkey; }
+    public void Clear() { active=false; drawn=false; }
+    public void Toggle() { hiddenByHotkey=!hiddenByHotkey; drawn=false; }
     static readonly string[] Data = new string[] {
         "Soldier's Syringe|White|damage|8|0",
         "Lens-Maker's Glasses|White|damage|9|0",
@@ -184,7 +186,7 @@ public sealed class NativeHud {
             GUI.matrix=Matrix4x4.TRS(Vector3.zero,Quaternion.identity,new Vector3(factor,factor,1));
             float width=420, height=112+lines.Count*29+(showRules?105:0);
             float x=right?Screen.width/factor-width-24:24;
-            var rect=new Rect(x,Screen.height/factor*.34f,width,height);
+            var rect=new Rect(x,Mathf.Max(8,Mathf.Min(Screen.height/factor*.34f,Screen.height/factor-height-8)),width,height);
             GUI.color=new Color(.035f,.075f,.12f,opacity);
             GUI.DrawTexture(rect,Texture2D.whiteTexture);
             GUI.color=Color.white; GUI.contentColor=Color.white;
@@ -201,6 +203,7 @@ public sealed class NativeHud {
             }
             foreach(var line in lines){GUI.Label(new Rect(x+14,y,width-28,29),line,text);y+=29;}
             GUI.Label(new Rect(x+14,y,width-28,28),"F8: hide / show  |  Suggested items",text);
+            drawn=true;
         } finally {GUI.matrix=old; GUI.color=oldColor;GUI.backgroundColor=oldBg;GUI.contentColor=oldContent;}
     }
 }
