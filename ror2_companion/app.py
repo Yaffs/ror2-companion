@@ -1,4 +1,4 @@
-import os, json, time, threading, queue, subprocess, sys
+import os, json, time, threading, queue, subprocess, sys, argparse, traceback
 from pathlib import Path
 import tkinter as tk
 from tkinter import ttk, messagebox, simpledialog
@@ -258,7 +258,8 @@ class App:
         tk.Label(footer,text='F8  •  Toggle in-game HUD',bg=BG,fg=MUTED).pack(side='right')
         self.canvas=canvas;self.cards=(a,b,hist);self.nav_target='Overview'
         self.poll()
-        self.root.after(1200, lambda: self.update_check(automatic=True))
+        if '--smoke-test' not in sys.argv:
+            self.root.after(1200, lambda: self.update_check(automatic=True))
     def scroll(self,event):
         c=self.canvas
         bounds=c.bbox('all')
@@ -434,22 +435,59 @@ class App:
 
             threading.Thread(target=work, daemon=True).start()
         elif kind == 'installed':
-            self.status.set('Update installed successfully')
-            if messagebox.askyesno('Update', f'Update installed at {value}. Launch it now? Python is required.', parent=self.root):
-                try:
-                    launcher.launch(value)
-                    self.root.after_idle(self.root.destroy)
-                except OSError as exc:
-                    messagebox.showerror('Update', str(exc), parent=self.root)
+            self.status.set('Update downloaded and verified')
+            if messagebox.askyesno('Update', 'Launch the updated application now? The current window will stay open until startup is confirmed.', parent=self.root):
+                self.updating=True
+                self.status.set('Starting updated application…')
+                def start_updated():
+                    try:
+                        launcher.launch(value)
+                        self.update_queue.put(('launched',None))
+                    except Exception as exc:
+                        self.update_queue.put(('launch_error',str(exc)))
+                threading.Thread(target=start_updated,daemon=True).start()
+        elif kind == 'launched':
+            self.root.after_idle(self.root.destroy)
+        elif kind == 'launch_error':
+            self.status.set('Update launch failed — current version retained')
+            messagebox.showerror('Update launch',value+'\n\nYour current version is still running. Check for updates to retry.',parent=self.root)
+
+
+def main():
+    parser=argparse.ArgumentParser()
+    parser.add_argument('--ready-file',type=Path)
+    parser.add_argument('--smoke-test',action='store_true')
+    args=parser.parse_args()
+    root=tk.Tk()
+    root.withdraw()
+    # A handoff target must start itself, rather than redirecting again.
+    if not args.ready_file and not args.smoke_test:
+        newer=launcher.newest(ROOT,VERSION,require_exe=True)
+        if newer:
+            try:
+                launcher.launch(newer)
+            except OSError as exc:
+                messagebox.showerror('Update recovery',str(exc)+'\n\nOpening the previous working version.',parent=root)
+            else:
+                root.destroy()
+                return
+    try:
+        app=App(root)
+        root.deiconify()
+        def ready():
+            if args.ready_file:
+                args.ready_file.write_text(VERSION,encoding='ascii')
+            if args.smoke_test:root.after(250,root.destroy)
+        root.after(150,ready)
+        root.mainloop()
+    except Exception:
+        detail=traceback.format_exc()
+        try:(ROOT/'startup-error.log').write_text(detail,encoding='utf-8')
+        except OSError:pass
+        if not args.smoke_test:
+            messagebox.showerror('Companion startup',detail,parent=root)
+        raise
 
 
 if __name__ == '__main__':
-    newer=launcher.newest(ROOT,VERSION)
-    if newer:
-        try:
-            launcher.launch(newer)
-        except OSError as exc:
-            root=tk.Tk();root.withdraw();messagebox.showerror('Update launch',str(exc));root.destroy()
-        else:
-            sys.exit(0)
-    App(tk.Tk()).root.mainloop()
+    main()

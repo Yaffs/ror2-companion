@@ -1,7 +1,7 @@
 import hashlib, json, re, zipfile, urllib.request, tempfile, os
 from pathlib import Path
 
-VERSION = '0.2.9'
+VERSION = '0.2.10'
 
 
 def version(s):
@@ -38,11 +38,19 @@ def check(repo):
     return tag, asset
 
 
+REQUIRED = ('app.py','engine.py','Launch.bat','updater.py','launcher.py','telemetry.py','Install_Bridge.bat','RoR2Companion.exe','bridge/Bridge.csproj')
+
 def install(tag, asset, root):
+    version(tag)
     dest = root / 'versions' / tag.lstrip('v')
     dest.parent.mkdir(parents=True, exist_ok=True)
     if dest.exists():
-        raise ValueError('Version already installed: ' + str(dest))
+        try:
+            if ((dest/'.verified-release').read_text(encoding='ascii')==asset['digest']
+                    and all((dest/name).is_file() for name in REQUIRED)):
+                return dest
+        except OSError:pass
+        raise ValueError('An incomplete or older package already exists at '+str(dest)+'. Rename that version folder before retrying; your settings are stored separately.')
     with tempfile.TemporaryDirectory(dir=dest.parent) as temp:
         zip_path = Path(temp) / 'update.zip'
         digest = hashlib.sha256()
@@ -74,8 +82,8 @@ def install(tag, asset, root):
                     raise ValueError('Symlinks are not allowed in updates')
             archive.extractall(out)
         src = out / 'ror2_companion'
-        needed = ('app.py', 'engine.py', 'Launch.bat', 'updater.py')
-        if not all((src / name).is_file() for name in needed):
+        if not all((src / name).is_file() for name in REQUIRED):
             raise ValueError('Invalid application package')
+        (src/'.verified-release').write_text(asset['digest'],encoding='ascii')
         os.replace(src, dest)
     return dest
