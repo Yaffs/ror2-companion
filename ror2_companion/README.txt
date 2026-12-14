@@ -1,0 +1,67 @@
+ROR2 COMPANION 0.2.1 — CLEAN UI UPDATE
+
+WHAT'S NEW
+- Redesigned desktop UI with cleaner layout and improved readability.
+- Keeps the live bridge, in-game overlay, and updater.
+- Uses the last working bridge hotfix 2 base.
+
+HOW TO RUN
+1. Extract the ZIP.
+2. Install Python 3 for Windows with Tkinter and the py launcher.
+3. Run Launch.bat.
+4. If the bridge was already installed from the previous build and still works,
+   you can launch the app immediately. If you update the bridge later, rerun
+   Install_Bridge.bat.
+
+LIVE BRIDGE SETUP
+Automatic mode requires:
+- Risk of Rain 2
+- BepInEx 5
+- .NET SDK 8 or newer
+- The installed bridge from Install_Bridge.bat
+
+Start the modded game from Thunderstore/r2modman, then open the companion.
+Keep Follow live bridge checked. Start a run and the app should detect:
+- selected survivor
+- stage number
+- current inventory
+
+GITHUB UPDATER SETUP
+The updater expects a PUBLIC GitHub repository and a normal GitHub Release.
+Recommended repository name: Yaffs/ror2-companion
+
+How to set it up:
+1. Create a public GitHub repo.
+2. Upload the application source/build to that repo.
+3. When releasing a new version, create a GitHub Release with a stable tag,
+   for example: v0.2.2 or v0.3.0
+4. Attach a ZIP asset named exactly like this pattern:
+   RoR2_Companion_v0.2.2.zip
+   Example for v0.3.0:
+   RoR2_Companion_v0.3.0.zip
+5. The ZIP must contain a top-level folder named:
+   ror2_companion
+6. That folder must include at least:
+   app.py
+   engine.py
+   updater.py
+   Launch.bat
+7. GitHub must show a SHA-256 digest for that asset. The in-app updater checks
+   GitHub's asset digest before installing.
+8. In the app, click Check for updates and enter the repo in owner/repository
+   format, for example:
+   Yaffs/ror2-companion
+
+IMPORTANT NOTES ABOUT THE UPDATER
+- Releases must use stable semantic versions only, like v0.2.1, v0.2.2, v0.3.0.
+- Pre-release tags or custom names are not supported by the current updater.
+- The app compares the GitHub tag against its internal VERSION.
+- Installed updates go to:
+  %LOCALAPPDATA%\Yaffs\RoR2Companion\versions
+- Older versions are kept so updates are non-destructive.
+- Python is still required to launch updated source versions.
+
+TESTING / LIMITATIONS
+- The bridge was previously confirmed compiling on the user's PC after hotfix 2.
+- This package updates the UI only; it keeps the same bridge base.
+- Windows GUI behavior and GitHub live update downloading were not retested here.

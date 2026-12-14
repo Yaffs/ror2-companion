@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <AssemblyName>YaffsRoR2Bridge</AssemblyName>
+    <LangVersion>latest</LangVersion>
+    <ManagedRoot>$(GameRoot)/Risk of Rain 2_Data/Managed</ManagedRoot>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="BepInEx"><HintPath>$(BepRoot)/core/BepInEx.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="RoR2"><HintPath>$(ManagedRoot)/RoR2.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="com.unity.multiplayer-hlapi.Runtime"><HintPath>$(ManagedRoot)/com.unity.multiplayer-hlapi.Runtime.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="$(ManagedRoot)/UnityEngine*.dll"><Private>false</Private></Reference>
+  </ItemGroup>
+</Project>
