@@ -10,56 +10,120 @@ ROOT = Path(os.environ.get('LOCALAPPDATA', str(Path.home()))) / 'Yaffs' / 'RoR2C
 ROOT.mkdir(parents=True, exist_ok=True)
 STATE = ROOT / 'run.json'
 VERSION = updater.VERSION
-BG='#090f1b'; PANEL='#141f30'; FG='#eef4ff'; MUTED='#9aaec7'; ACCENT='#69f0d1'; BORDER='#294057'
+BG='#090f1b'; PANEL='#141f30'; FG='#eef4ff'; MUTED='#9aaec7'; ACCENT='#69f0d1'; BORDER='#25354a'
+
+def rounded_shape(canvas,x1,y1,x2,y2,r,**kw):
+    r=max(0,min(r,(x2-x1)/2,(y2-y1)/2))
+    # Repeated tangent points keep the straight edges straight.
+    points=(x1+r,y1,x2-r,y1,x2-r,y1,x2,y1,x2,y1+r,x2,y1+r,
+            x2,y2-r,x2,y2-r,x2,y2,x2-r,y2,x2-r,y2,
+            x1+r,y2,x1+r,y2,x1,y2,x1,y2-r,x1,y2-r,
+            x1,y1+r,x1,y1+r,x1,y1,x1+r,y1)
+    return canvas.create_polygon(*points,smooth=True,splinesteps=32,**kw)
+
+def blend(a,b,t):
+    return '#'+''.join(f'{round(int(a[i:i+2],16)*(1-t)+int(b[i:i+2],16)*t):02x}' for i in (1,3,5))
 
 class Rounded(tk.Canvas):
-    def __init__(self,parent,fill=PANEL,radius=22,**kw):
+    def __init__(self,parent,fill=PANEL,radius=26,**kw):
         super().__init__(parent,bg=parent.cget('bg'),highlightthickness=0,bd=0,**kw)
         self.fill=fill;self.radius=radius
         self.bind('<Configure>',self.redraw)
     def redraw(self,e=None):
-        w,h=self.winfo_width(),self.winfo_height();r=min(self.radius,w/2,h/2)
+        w,h=self.winfo_width(),self.winfo_height()
         self.delete('shape')
-        self.create_polygon(1+r,1,w-1-r,1,w-1,1,w-1,1+r,w-1,h-1-r,w-1,h-1,w-1-r,h-1,1+r,h-1,1,h-1,1,h-1-r,1,1+r,1,1,smooth=True,splinesteps=24,fill=self.fill,outline=BORDER,tags='shape')
+        if min(w,h)<8:return
+        rounded_shape(self,1,1,w-2,h-2,self.radius,fill=self.fill,outline=BORDER,tags='shape')
         self.tag_lower('shape')
+
 class Card(Rounded):
     def __init__(self,parent):
         super().__init__(parent)
         self.body=tk.Frame(self,bg=PANEL)
-        self.window=self.create_window(16,16,anchor='nw',window=self.body)
+        self.window=self.create_window(22,20,anchor='nw',window=self.body)
         self.body.bind('<Configure>',self.fit)
         self.bind('<Configure>',self.resize,add='+')
     def fit(self,e=None):
-        self.configure(height=self.body.winfo_reqheight()+32)
+        h=self.body.winfo_reqheight()+40
+        if int(self.cget('height'))!=h:self.configure(height=h)
     def resize(self,e):
-        self.itemconfigure(self.window,width=max(1,e.width-32))
+        self.itemconfigure(self.window,width=max(1,e.width-44))
         self.fit()
-
 
 class Pill(Rounded):
     def __init__(self,parent,text,command,selected=False):
-        self.text=text;self.command=command;self.selected=selected;self.hover=False;self.pressed=False
-        super().__init__(parent,fill='#244b58',radius=14,height=40,width=max(100,len(text)*8+30),takefocus=True,cursor='hand2')
-        self.bind('<Enter>',lambda e:self.state(True))
+        self.text=text;self.command=command;self.selected=selected
+        self.hover=False;self.pressed=False;self.level=0.;self.job=None
+        super().__init__(parent,fill='#1d2c40',radius=24,height=44,width=max(100,len(text)*8+32),takefocus=True)
+        self.bind('<Motion>',self.motion)
         self.bind('<Leave>',lambda e:self.state(False))
         self.bind('<ButtonPress-1>',self.press)
         self.bind('<ButtonRelease-1>',self.release)
         self.bind('<space>',lambda e:self.command())
         self.bind('<Return>',lambda e:self.command())
         self.bind('<FocusIn>',self.redraw);self.bind('<FocusOut>',self.redraw)
+    def inside(self,e):
+        w,h=self.winfo_width(),self.winfo_height()
+        r=min(21,(w-6)/2,(h-6)/2)
+        if r<=0 or not (3<=e.x<=w-3 and 3<=e.y<=h-3):return False
+        cx=max(3+r,min(w-3-r,e.x));cy=max(3+r,min(h-3-r,e.y))
+        return (e.x-cx)**2+(e.y-cy)**2<=r*r
+    def motion(self,e):
+        self.state(self.inside(e))
     def state(self,value):
-        self.hover=value;self.redraw()
+        if value==self.hover:return
+        self.hover=value;self.configure(cursor='hand2' if value else '')
+        if self.job is None:self.animate()
+    def animate(self):
+        target=float(self.hover)
+        self.level+=(target-self.level)*.3
+        if abs(target-self.level)<.015:self.level=target
+        self.redraw()
+        self.job=self.after(16,self.animate) if self.level!=target else None
     def press(self,e):
-        self.focus_set();self.pressed=True;self.redraw()
+        if self.inside(e):
+            self.focus_set();self.pressed=True;self.redraw()
     def release(self,e):
         was=self.pressed;self.pressed=False;self.redraw()
-        if was and 0<=e.x<self.winfo_width() and 0<=e.y<self.winfo_height():self.command()
+        if was and self.inside(e):self.command()
     def redraw(self,e=None):
-        self.fill='#357264' if self.pressed else '#2c5863' if self.hover or self.selected else '#24364b'
-        super().redraw(e)
-        self.delete('label')
-        self.create_text(self.winfo_width()/2,self.winfo_height()/2,text=self.text,fill=ACCENT if self.selected else FG,font=('Segoe UI',10,'bold'),tags='label')
-        if self.focus_get()==self:self.create_rectangle(4,4,self.winfo_width()-4,self.winfo_height()-4,outline=ACCENT,tags='label')
+        self.delete('all');w,h=self.winfo_width(),self.winfo_height()
+        if min(w,h)<8:return
+        active=self.selected or self.focus_get()==self
+        fill=blend('#204b49' if self.selected else '#1d2c40','#315c64',self.level)
+        edge=blend(ACCENT if active else '#2a3b50',ACCENT,self.level*.8)
+        if self.pressed:fill='#366c65'
+        rounded_shape(self,3,3,w-3,h-3,24,fill=fill,outline=edge,width=2 if active else 1)
+        self.create_text(w/2,h/2,text=self.text,fill=ACCENT if self.selected else FG,font=('Segoe UI',10,'bold'))
+
+class Choices(tk.Frame):
+    def __init__(self,parent,var,options):
+        super().__init__(parent,bg=PANEL)
+        self.var=var;self.buttons={}
+        for option in options:
+            b=Pill(self,option,lambda v=option:var.set(v),selected=var.get()==option)
+            b.configure(width=62,height=38)
+            b.pack(side='left',fill='x',expand=True,padx=2)
+            self.buttons[option]=b
+        var.trace_add('write',self.sync)
+    def sync(self,*args):
+        for option,b in self.buttons.items():
+            b.selected=self.var.get()==option;b.redraw()
+
+class StatusPill(tk.Canvas):
+    def __init__(self,parent,var):
+        super().__init__(parent,bg=parent.cget('bg'),height=38,width=228,highlightthickness=0)
+        self.var=var;self.fill='#443229';self.fg='#ffc78a'
+        self.bind('<Configure>',self.draw)
+        var.trace_add('write',lambda *args:self.draw())
+    def set_colors(self,bg,fg):
+        self.fill=bg;self.fg=fg;self.draw()
+    def draw(self,e=None):
+        self.delete('all');w,h=self.winfo_width(),self.winfo_height()
+        if min(w,h)<8:return
+        rounded_shape(self,1,2,w-2,h-2,19,fill=self.fill,outline='')
+        self.create_oval(13,h/2-4,21,h/2+4,fill=self.fg,outline='')
+        self.create_text(29,h/2,anchor='w',text=self.var.get(),fill=self.fg,font=('Segoe UI',10,'bold'))
 
 class SmoothSlider(tk.Canvas):
     def __init__(self,parent,title,var,lo,hi):
@@ -74,9 +138,10 @@ class SmoothSlider(tk.Canvas):
     def step(self,d):
         self.var.set(round(max(self.lo,min(self.hi,self.var.get()+d)),2))
     def move(self,e):
-        self.focus_set()
+        if self.focus_get()!=self:self.focus_set()
         fraction=max(0,min(1,(e.x-12)/max(1,self.winfo_width()-24)))
-        self.var.set(round(self.lo+fraction*(self.hi-self.lo),2))
+        value=round(self.lo+fraction*(self.hi-self.lo),2)
+        if value!=self.var.get():self.var.set(value)
     def draw(self,e=None):
         self.delete('all');w=self.winfo_width()
         if w<25:return
@@ -129,7 +194,7 @@ class App:
         tk.Label(top,text='ROR2 / COMPANION',font=('Segoe UI',23,'bold'),bg=BG,fg=ACCENT).pack(side='left')
         self.button(top,'Check for updates',self.update_check).pack(side='right')
         strip=tk.Frame(root,bg=BG);strip.pack(fill='x',padx=22,pady=(0,12))
-        self.indicator=tk.Label(strip,textvariable=self.link,bg='#25354a',fg=FG,font=('Segoe UI',11,'bold'),padx=12,pady=7)
+        self.indicator=StatusPill(strip,self.link)
         self.indicator.pack(side='left')
         tk.Label(strip,textvariable=self.heartbeat,bg=BG,fg=MUTED).pack(side='left',padx=12)
         tk.Label(strip,text='v'+VERSION,bg=BG,fg=MUTED).pack(side='right')
@@ -141,7 +206,8 @@ class App:
         # Scrollable content keeps controls accessible on smaller displays.
         shell=tk.Frame(root,bg=BG);shell.pack(fill='both',expand=True,padx=22)
         canvas=tk.Canvas(shell,bg=BG,highlightthickness=0)
-        bar=ttk.Scrollbar(shell,orient='vertical',command=canvas.yview);bar.pack(side='right',fill='y')
+        style.configure('Quiet.Vertical.TScrollbar',background='#34475b',troughcolor=BG,bordercolor=BG,arrowcolor=MUTED,lightcolor=BG,darkcolor=BG,arrowsize=10)
+        bar=ttk.Scrollbar(shell,orient='vertical',command=canvas.yview,style='Quiet.Vertical.TScrollbar');bar.pack(side='right',fill='y')
         canvas.pack(side='left',fill='both',expand=True);canvas.configure(yscrollcommand=bar.set)
         content=tk.Frame(canvas,bg=BG);wid=canvas.create_window(0,0,window=content,anchor='nw')
         canvas.bind('<Configure>',lambda e:canvas.itemconfigure(wid,width=e.width))
@@ -156,10 +222,10 @@ class App:
         self.label(left,'⚙  Overlay settings',17,FG)
         Toggle(left,'In-game HUD',self.enabled).pack(fill='x',pady=5)
         Toggle(left,'Show run settings',self.rules).pack(fill='x',pady=5)
-        self.label(left,'Position');ttk.Combobox(left,textvariable=self.side,values=['Left','Right'],state='readonly').pack(fill='x')
+        self.label(left,'Position');Choices(left,self.side,['Left','Right']).pack(fill='x')
         for title,var,lo,hi in [('Opacity',self.opacity,.35,1),('Scale',self.scale,.75,1.5)]:
             SmoothSlider(left,title,var,lo,hi).pack(fill='x',pady=4)
-        self.label(left,'Recommendations per rarity');ttk.Combobox(left,textvariable=self.picks,values=['1','2','3'],state='readonly').pack(fill='x')
+        self.label(left,'Recommendations per rarity');Choices(left,self.picks,['1','2','3']).pack(fill='x')
         self.button(left,'Save HUD settings',self.save).pack(fill='x',pady=(12,6))
         tk.Label(left,textvariable=self.ack,bg=PANEL,fg=MUTED,wraplength=280,justify='left').pack(anchor='w')
         self.label(right,'◉  Live detection',17,FG)
@@ -197,7 +263,7 @@ class App:
         return 'break'
     def animate_scroll(self):
         first=self.canvas.yview()[0];delta=self.scroll_target-first
-        if abs(delta)<.002:
+        if abs(delta)<.002 or abs(delta)*max(1,(self.canvas.bbox('all') or (0,0,0,1))[3])<1:
             self.canvas.yview_moveto(self.scroll_target);self.scroll_target=None;self.scroll_job=None
         else:
             self.canvas.yview_moveto(first+delta*.32)
@@ -215,6 +281,7 @@ class App:
             card.grid(row=0,column=0,columnspan=2,sticky='new',padx=0)
         for name,button in self.nav.items():
             button.selected=name==title;button.redraw()
+        self.canvas.update_idletasks()
         self.canvas.yview_moveto(0)
     def label(self,p,t,size=11,color=FG):
         tk.Label(p,text=t,bg=p.cget('bg'),fg=color,font=('Segoe UI',size,'bold')).pack(anchor='w',pady=(6,3))
@@ -242,14 +309,14 @@ class App:
                 self.link.set('Live bridge • '+bridge)
                 self.hud_status.set('HUD: '+str(raw.get('hud_status','Old bridge — reinstall recommended')))
                 if raw.get('hud_error'): self.hud_status.set('HUD error: '+str(raw['hud_error']))
-                self.indicator.configure(bg='#164238',fg=ACCENT)
+                self.indicator.set_colors(bg='#164238',fg=ACCENT)
             self.heartbeat.set(f'Last packet {age:.1f}s ago  •  {self.packets} reads')
         except (OSError,ValueError,TypeError) as exc:
             if self.connected:self.log('Connection interrupted: '+str(exc))
             self.connected=False
             self.link.set('Waiting / stale bridge')
             self.hud_status.set('HUD: no fresh game data')
-            self.indicator.configure(bg='#443229',fg='#ffc78a')
+            self.indicator.set_colors(bg='#443229',fg='#ffc78a')
             self.heartbeat.set('No fresh valid packet')
             for k in FIELDS:
                 self.values[k].set('Last known: '+display(self.previous[k]) if self.previous.get(k) is not None else 'Not detected')
