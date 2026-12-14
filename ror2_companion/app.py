@@ -181,6 +181,8 @@ class App:
         self.heartbeat=tk.StringVar(value='No valid packets received');self.ack=tk.StringVar(value='Settings not changed')
         self.enabled=tk.BooleanVar(value=True);self.rules=tk.BooleanVar(value=True)
         self.side=tk.StringVar(value='Right');self.opacity=tk.DoubleVar(value=.85);self.scale=tk.DoubleVar(value=1);self.picks=tk.StringVar(value='2')
+        self.mode=tk.StringVar(value='Auto');self.show_expansions=tk.BooleanVar(value=True);self.show_artifacts=tk.BooleanVar(value=True);self.hide_idle=tk.BooleanVar(value=False)
+        self.choice_status=tk.StringVar(value='Item choice: not detected');self.last_choice=None
         self.load()
         self.previous={};self.stamp=None;self.packets=0;self.connected=False;self.saved_at=None
         self.values={k:tk.StringVar(value='Not detected') for k in FIELDS}
@@ -222,10 +224,14 @@ class App:
         self.label(left,'⚙  Overlay settings',17,FG)
         Toggle(left,'In-game HUD',self.enabled).pack(fill='x',pady=5)
         Toggle(left,'Show run settings',self.rules).pack(fill='x',pady=5)
+        self.label(left,'Overlay mode');Choices(left,self.mode,['Compact','Auto','Full']).pack(fill='x')
+        Toggle(left,'Show expansions',self.show_expansions).pack(fill='x',pady=3)
+        Toggle(left,'Show artifacts',self.show_artifacts).pack(fill='x',pady=3)
+        Toggle(left,'Hide when idle (Auto)',self.hide_idle).pack(fill='x',pady=3)
         self.label(left,'Position');Choices(left,self.side,['Left','Right']).pack(fill='x')
         for title,var,lo,hi in [('Opacity',self.opacity,.35,1),('Scale',self.scale,.75,1.5)]:
             SmoothSlider(left,title,var,lo,hi).pack(fill='x',pady=4)
-        self.label(left,'Recommendations per rarity');Choices(left,self.picks,['1','2','3']).pack(fill='x')
+        self.label(left,'Recommendations per rarity');Choices(left,self.picks,['1','2','3','4']).pack(fill='x')
         self.button(left,'Save HUD settings',self.save).pack(fill='x',pady=(12,6))
         tk.Label(left,textvariable=self.ack,bg=PANEL,fg=MUTED,wraplength=280,justify='left').pack(anchor='w')
         self.label(right,'◉  Live detection',17,FG)
@@ -235,6 +241,7 @@ class App:
             tk.Label(row,text=k.title(),bg=PANEL,fg=MUTED,font=('Segoe UI',10,'bold')).pack(anchor='w')
             lbl=tk.Label(row,textvariable=self.values[k],bg=PANEL,fg=FG,wraplength=290,justify='left',font=('Segoe UI',11))
             lbl.pack(anchor='w');self.field_labels[k]=lbl
+        tk.Label(right,textvariable=self.choice_status,bg=PANEL,fg=ACCENT,wraplength=300,justify='left').pack(anchor='w',pady=6)
         self.hud_status=tk.StringVar(value='HUD: not verified')
         tk.Label(right,textvariable=self.hud_status,bg=PANEL,fg=MUTED,wraplength=300,justify='left').pack(anchor='w',pady=6)
         self.button(right,'Install / update game bridge',self.install_bridge).pack(fill='x',pady=(12,6))
@@ -309,11 +316,22 @@ class App:
                 bridge=raw.get('bridge_version','legacy')
                 self.link.set('Live bridge • '+bridge)
                 self.hud_status.set('HUD: '+str(raw.get('hud_status','Old bridge — reinstall recommended')))
+                kind=raw.get('choice_status')
+                rarity=raw.get('choice_rarity') or ''
+                count=raw.get('choice_count',0)
+                choice=(kind,rarity,count)
+                labels={'idle':'Waiting for a drop','essence':'Command essence nearby','selection':'Selection menu open','fixed':'Fixed pickup nearby'}
+                description=labels.get(kind,'Not detected')
+                if rarity:description+=' • '+rarity
+                if kind in ('essence','selection'):description+=f' • {count} available item choices'
+                self.choice_status.set('Item choice: '+description)
+                if choice!=self.last_choice and kind:
+                    self.log('Item choice: '+description);self.last_choice=choice
                 details=[]
-                for key,label in [('hud_error','HUD'),('data_error','Run data'),('rule_error','Rules'),('input_error','Hotkey')]:
+                for key,label in [('hud_error','HUD'),('data_error','Run data'),('rule_error','Rules'),('input_error','Hotkey'),('choice_error','Pickup observer')]:
                     if raw.get(key): details.append(label+': '+str(raw[key]))
                 if raw.get('hud_frames') is not None: details.insert(0,'Draw frames: '+str(raw['hud_frames']))
-                if bridge!='0.2.7': details.insert(0,'Install the v0.2.7 bridge with the game closed.')
+                if bridge!='0.2.8': details.insert(0,'Install the v0.2.8 bridge with the game closed.')
                 if details: self.hud_status.set(self.hud_status.get()+'\n'+'\n'.join(details))
                 self.indicator.set_colors(bg='#164238',fg=ACCENT)
             self.heartbeat.set(f'Last packet {age:.1f}s ago  •  {self.packets} reads')
@@ -322,6 +340,7 @@ class App:
             self.connected=False
             self.link.set('Waiting / stale bridge')
             self.hud_status.set('HUD: no fresh game data')
+            self.choice_status.set('Item choice: no fresh game data');self.last_choice=None
             self.indicator.set_colors(bg='#443229',fg='#ffc78a')
             self.heartbeat.set('No fresh valid packet')
             for k in FIELDS:
@@ -332,13 +351,15 @@ class App:
         try:
             d=dict(line.split('=',1) for line in (ROOT/'hud.cfg').read_text().splitlines() if '=' in line)
             self.enabled.set(d.get('enabled','1')=='1');self.rules.set(d.get('rules','1')=='1')
+            self.mode.set(d.get('mode','Auto') if d.get('mode','Auto') in ('Auto','Compact','Full') else 'Auto')
+            self.show_expansions.set(d.get('expansions','1')=='1');self.show_artifacts.set(d.get('artifacts','1')=='1');self.hide_idle.set(d.get('hide_idle','0')=='1')
             self.side.set('Right' if d.get('right','1')=='1' else 'Left')
             self.opacity.set(float(d.get('opacity','.85')));self.scale.set(float(d.get('scale','1')));self.picks.set(d.get('picks','2'))
         except (OSError,ValueError): pass
     def save(self):
         try:
             tmp=ROOT/'hud.cfg.tmp'
-            tmp.write_text('\n'.join([f'enabled={int(self.enabled.get())}',f'rules={int(self.rules.get())}',f'right={int(self.side.get()=="Right")}',f'opacity={self.opacity.get()}',f'scale={self.scale.get()}',f'picks={self.picks.get()}']),encoding='ascii')
+            tmp.write_text('\n'.join([f'enabled={int(self.enabled.get())}',f'rules={int(self.rules.get())}',f'right={int(self.side.get()=="Right")}',f'opacity={self.opacity.get()}',f'scale={self.scale.get()}',f'picks={self.picks.get()}',f'mode={self.mode.get()}',f'expansions={int(self.show_expansions.get())}',f'artifacts={int(self.show_artifacts.get())}',f'hide_idle={int(self.hide_idle.get())}']),encoding='ascii')
             os.replace(tmp,ROOT/'hud.cfg')
             self.ack.set('Saved locally • game acknowledgement unavailable')
             self.log('HUD settings saved to disk')

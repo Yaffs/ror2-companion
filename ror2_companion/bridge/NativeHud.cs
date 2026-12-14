@@ -10,19 +10,24 @@ public sealed class NativeHud {
     readonly string settings;
     bool visible = true, showRules = true, right = true;
     bool hiddenByHotkey;
+    bool showExpansions=true, showArtifacts=true, hideIdle=false;
+    string mode="Auto";
+    public PickupContext Choice {get;private set;} = PickupContext.Empty();
+    List<Tuple<string,string,double>> ranked = new List<Tuple<string,string,double>>();
+    public void SetChoice(PickupContext choice) { Choice=choice??PickupContext.Empty(); }
     float opacity = .85f, scale = 1f;
     int picks = 2;
     string survivor = "", difficulty = "Unknown";
     int stage;
     bool active;
     List<string> expansions = new List<string>(), artifacts = new List<string>();
-    List<string> lines = new List<string>();
+
     public string RulesJson = "";
     bool drawn;
     float lastDraw = -100f;
     public int Frames { get; private set; }
     public string RuleError { get; private set; } = "";
-    public string Status { get { return !visible ? "Disabled in settings" : hiddenByHotkey ? "Hidden by F8" : drawn && Time.realtimeSinceStartup-lastDraw<3f ? (active ? "Rendered in game" : "Lobby test rendered") : "Waiting for Unity draw"; } }
+    public string Status { get { return !visible ? "Disabled in settings" : hiddenByHotkey ? "Hidden by F8" : active && hideIdle && mode=="Auto" && Choice.Kind=="idle" ? "Hidden while idle" : drawn && Time.realtimeSinceStartup-lastDraw<3f ? (active ? "Rendered in game" : "Lobby test rendered") : "Waiting for Unity draw"; } }
     public NativeHud(string root) { settings = System.IO.Path.Combine(root, "hud.cfg"); }
     static object Member(object obj, string name) {
         if (obj == null) return null;
@@ -93,7 +98,7 @@ public sealed class NativeHud {
                 known = true;
             }
         } catch (Exception e) { known = false; RuleError = e.Message; }
-        RulesJson = ",\"phase\":"+Q(phase)+",\"difficulty\":"+Q(difficulty)+",\"rules_known\":"+(known?"true":"false")+",\"expansions\":"+Names(expansions)+",\"artifacts\":"+Names(artifacts)+",\"bridge_version\":\"0.2.7\"";
+        RulesJson = ",\"phase\":"+Q(phase)+",\"difficulty\":"+Q(difficulty)+",\"rules_known\":"+(known?"true":"false")+",\"expansions\":"+Names(expansions)+",\"artifacts\":"+Names(artifacts)+",\"bridge_version\":\"0.2.8\"";
         rulesKnown = known;
     }
     bool rulesKnown;
@@ -107,15 +112,19 @@ public sealed class NativeHud {
                 switch(kv[0]) {
                     case "enabled": visible=kv[1]=="1"; break;
                     case "rules": showRules=kv[1]=="1"; break;
+                    case "expansions": showExpansions=kv[1]=="1"; break;
+                    case "artifacts": showArtifacts=kv[1]=="1"; break;
+                    case "hide_idle": hideIdle=kv[1]=="1"; break;
+                    case "mode": if(kv[1]=="Auto"||kv[1]=="Compact"||kv[1]=="Full")mode=kv[1]; break;
                     case "right": right=kv[1]=="1"; break;
                     case "opacity": if(float.TryParse(kv[1],System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out f)) opacity=Mathf.Clamp(f,.35f,1f); break;
                     case "scale": if(float.TryParse(kv[1],System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out f)) scale=Mathf.Clamp(f,.75f,1.5f); break;
-                    case "picks": if(int.TryParse(kv[1],out n)) picks=Math.Max(1,Math.Min(3,n)); break;
+                    case "picks": if(int.TryParse(kv[1],out n)) picks=Math.Max(1,Math.Min(4,n)); break;
                 }
             }
         } catch(IOException) {}
     }
-    public void Clear() { if(active) drawn=false; active=false; }
+    public void Clear() { if(active) drawn=false; active=false; SetChoice(PickupContext.Empty()); }
     public void Toggle() { hiddenByHotkey=!hiddenByHotkey; drawn=false; }
     static readonly string[] Data = new string[] {
         "Soldier's Syringe|White|damage|8|0",
@@ -152,14 +161,14 @@ public sealed class NativeHud {
     };
     static int Count(Dictionary<string,int> inv,string name) { int n; return inv.TryGetValue(name,out n)?n:0; }
     public void Snapshot(string s,int st,Dictionary<string,int> inv) {
-        survivor=s; stage=st; active=true; lines.Clear();
+        survivor=s; stage=st; active=true; ranked.Clear();
         bool dlc=rulesKnown && expansions.Any(x=>x.IndexOf("Survivors of the Void",StringComparison.OrdinalIgnoreCase)>=0);
         var totals=new Dictionary<string,int>();
         foreach(var row in Data) { var a=row.Split('|'); int n; totals.TryGetValue(a[2],out n); totals[a[2]]=n+Count(inv,a[0]); }
-        var ranked=new List<Tuple<string,string,double>>();
+
         foreach(var row in Data) {
             var a=row.Split('|'); string name=a[0],tier=a[1],kind=a[2]; int count=Count(inv,name);
-            if(a[4]=="1"&&!dlc) continue;
+            // Actual choice options are authoritative even when expansion telemetry is unavailable.
             if(name=="Tougher Times"&&Count(inv,"Safer Spaces")>0 || name=="Bustling Fungus"&&Count(inv,"Weeping Fungus")>0) continue;
             double score=int.Parse(a[3])+((kind=="damage"||kind=="defense")?Math.Min(Math.Max(stage-1,0),8)*.25:0)+Math.Max(0,4-totals[kind])*.8-count*.55;
             if(s=="Engineer"&&name=="Bustling Fungus") score+=7;
@@ -177,46 +186,117 @@ public sealed class NativeHud {
             if(artifacts.Any(x=>x.IndexOf("Glass",StringComparison.OrdinalIgnoreCase)>=0)&&kind=="defense")score+=2;
             ranked.Add(Tuple.Create(tier,name,score));
         }
-        foreach(var tier in new[]{"White","Green","Red","Void"}) {
-            var best=ranked.Where(x=>x.Item1==tier).OrderByDescending(x=>x.Item3).ThenBy(x=>x.Item2).Take(picks).Select(x=>x.Item2).ToArray();
-            if(best.Length>0) lines.Add(tier+": "+string.Join(" / ",best));
+    }
+    GUIStyle titleStyle, smallStyle, bodyStyle, headingStyle;
+    static readonly Color Mint=new Color(.42f,.94f,.82f);
+    static readonly Color Muted=new Color(.68f,.77f,.83f);
+    static Color TierColor(string tier) {
+        switch(tier) {
+            case "Green":return new Color(.49f,.91f,.59f);
+            case "Red":return new Color(1f,.48f,.49f);
+            case "Void":return new Color(.79f,.58f,1f);
+            case "Yellow":return new Color(1f,.84f,.37f);
+            case "Lunar":return new Color(.45f,.72f,1f);
+            default:return new Color(.91f,.94f,.98f);
         }
     }
+    void Styles() {
+        if(titleStyle!=null)return;
+        titleStyle=new GUIStyle(GUI.skin.label){fontSize=17,fontStyle=FontStyle.Bold};
+        titleStyle.normal.textColor=Mint;
+        smallStyle=new GUIStyle(GUI.skin.label){fontSize=13,wordWrap=true};
+        smallStyle.normal.textColor=Muted;
+        bodyStyle=new GUIStyle(GUI.skin.label){fontSize=16,wordWrap=true};
+        bodyStyle.normal.textColor=Color.white;
+        headingStyle=new GUIStyle(bodyStyle){fontSize=14,fontStyle=FontStyle.Bold};
+    }
+    static void Bubble(Rect r,Color color,float radius) {
+        GUI.DrawTexture(r,Texture2D.whiteTexture,ScaleMode.StretchToFill,true,0,color,0,radius);
+    }
+    string RuleSummary() {
+        if(!showRules)return "";
+        var tags=new List<string>();
+        if(showExpansions) {
+            if(!rulesKnown)tags.Add("DLC unknown");
+            else if(expansions.Count==0)tags.Add("No DLC");
+            else tags.AddRange(expansions.Select(x=>x=="Survivors of the Void"?"SotV":x=="Seekers of the Storm"?"SotS":x=="Alloyed Collective"||x=="Alloy Collective"?"AC":x));
+        }
+        if(showArtifacts) {
+            if(!rulesKnown)tags.Add("Artifacts unknown");
+            else if(artifacts.Count==0)tags.Add("No artifacts");
+            else tags.AddRange(artifacts.Select(x=>x.Replace("Artifact of ","")));
+        }
+        return string.Join("  •  ",tags);
+    }
+    bool IsDlcItem(string name) {
+        return Data.Any(row=>row.EndsWith("|1",StringComparison.Ordinal)&&row.StartsWith(name+"|",StringComparison.Ordinal));
+    }
+    List<Tuple<string,string>> Recommendations() {
+        var result=new List<Tuple<string,string>>();
+        if(mode=="Compact")return result;
+        bool full=mode=="Full";
+        if(!full && Choice.Kind!="essence" && Choice.Kind!="selection")return result;
+        bool dlc=rulesKnown && expansions.Any(x=>x.IndexOf("Survivors of the Void",StringComparison.OrdinalIgnoreCase)>=0);
+        var tiers=full?new[]{"White","Green","Red","Void"}:Choice.Options.Values.Distinct().OrderBy(x=>x).ToArray();
+        foreach(var tier in tiers) {
+            var choices=ranked.Where(x=>x.Item1==tier && (full ? (dlc||!IsDlcItem(x.Item2)) : Choice.Options.ContainsKey(x.Item2) && Choice.Options[x.Item2]==tier))
+                .OrderByDescending(x=>x.Item3).ThenBy(x=>x.Item2).Take(picks).ToArray();
+            if(full && choices.Length==0)continue;
+            result.Add(Tuple.Create(tier,""));
+            if(choices.Length==0)result.Add(Tuple.Create("", "No ranked choices in catalog"));
+            else for(int i=0;i<choices.Length;i++)result.Add(Tuple.Create("",(i+1)+".  "+choices[i].Item2));
+        }
+        return result;
+    }
+    // Layout is calculated before drawing, so long item names and rule labels wrap.
     public bool Draw() {
-        if(!visible||hiddenByHotkey||Event.current==null||Event.current.type!=EventType.Repaint) return false;
-        if(Screen.width<1||Screen.height<1) return false;
+        if(!visible||hiddenByHotkey||Event.current==null||Event.current.type!=EventType.Repaint)return false;
+        if(active&&hideIdle&&mode=="Auto"&&Choice.Kind=="idle")return false;
+        if(Screen.width<1||Screen.height<1)return false;
         float factor=Mathf.Min(Screen.width/1920f,Screen.height/1080f)*scale;
-        var old=GUI.matrix; var oldColor=GUI.color; var oldBg=GUI.backgroundColor; var oldContent=GUI.contentColor; var oldDepth=GUI.depth;
+        var old=GUI.matrix;var oldColor=GUI.color;var oldBg=GUI.backgroundColor;var oldContent=GUI.contentColor;var oldDepth=GUI.depth;
         try {
-            GUI.depth=-10000;
-            GUI.matrix=Matrix4x4.TRS(Vector3.zero,Quaternion.identity,new Vector3(factor,factor,1));
-            float width=420, height=active ? 112+lines.Count*29+(showRules?105:0) : 76;
-            float x=right?Screen.width/factor-width-24:24;
-            var rect=new Rect(x,active ? Mathf.Max(8,Mathf.Min(Screen.height/factor*.34f,Screen.height/factor-height-8)) : 24,width,height);
-            GUI.color=new Color(.035f,.075f,.12f,opacity);
-            GUI.DrawTexture(rect,Texture2D.whiteTexture);
-            GUI.color=Color.white; GUI.contentColor=Color.white;
-            var title=new GUIStyle(GUI.skin.label){fontSize=20,fontStyle=FontStyle.Bold};
-            title.normal.textColor=new Color(.4f,1f,.88f);
-            var text=new GUIStyle(GUI.skin.label){fontSize=15,wordWrap=true};
-            text.normal.textColor=Color.white;
-            float y=rect.y+10;
-            if(!active) {
-                GUI.Label(new Rect(x+14,y,width-28,30),"ROR2 / HUD CONNECTED",title);
-                GUI.Label(new Rect(x+14,y+32,width-28,28),"Start a run for item picks  |  F8: hide",text);
-                drawn=true; lastDraw=Time.realtimeSinceStartup; Frames++;
-                return true;
+            GUI.depth=-10000;GUI.matrix=Matrix4x4.TRS(Vector3.zero,Quaternion.identity,new Vector3(factor,factor,1));
+            GUI.color=Color.white;GUI.contentColor=Color.white;
+            Styles();
+            float width=340, inner=width-28;
+            string subtitle=active?survivor+"  •  Stage "+stage+"  •  "+difficulty:"Bridge online  •  Start a run";
+            string rules=active?RuleSummary():"";
+            string notice=active?(mode=="Compact"?"":mode=="Full"?"All supported rarities":Choice.Kind=="selection"?"CHOOSE AN ITEM":Choice.Kind=="essence"?"COMMAND ESSENCE NEARBY":Choice.Kind=="fixed"?"FIXED PICKUP  •  "+Choice.Rarity:"Waiting for a nearby item choice"):"";
+            if(active&&mode=="Auto"&&(Choice.Kind=="essence"||Choice.Kind=="selection")&&Choice.Options.Count==0)notice+=" — choices unreadable";
+            string fixedName=active&&mode=="Auto"&&Choice.Kind=="fixed"?Choice.Name:"";
+            var rec=active?Recommendations():new List<Tuple<string,string>>();
+            float H(string value,GUIStyle style) { return string.IsNullOrEmpty(value)?0:Mathf.Max(20,style.CalcHeight(new GUIContent(value),inner))+3; }
+            float height=24+26+H(subtitle,bodyStyle)+H(rules,smallStyle)+H(notice,smallStyle)+H(fixedName,bodyStyle)+H("F8  •  Hide / show",smallStyle);
+            foreach(var row in rec)height+=row.Item1!=""?28:H(row.Item2,bodyStyle);
+            float maxFactor=Mathf.Min(Screen.width/(width+44),Screen.height/(height+20));
+            if(factor>maxFactor) {
+                factor=maxFactor;
+                GUI.matrix=Matrix4x4.TRS(Vector3.zero,Quaternion.identity,new Vector3(factor,factor,1));
             }
-            GUI.Label(new Rect(x+14,y,width-28,30),"ROR2  /  TOP PICKS",title); y+=32;
-            GUI.Label(new Rect(x+14,y,width-28,25),survivor+"  |  Stage "+stage+"  |  "+difficulty,text); y+=28;
-            if(showRules) {
-                GUI.Label(new Rect(x+14,y,width-28,48),"Expansions: "+(rulesKnown?(expansions.Count==0?"None":string.Join(", ",expansions)):"Unknown"),text);y+=48;
-                GUI.Label(new Rect(x+14,y,width-28,57),"Artifacts: "+(rulesKnown?(artifacts.Count==0?"None":string.Join(", ",artifacts)):"Unknown"),text);y+=57;
+            float x=right?Screen.width/factor-width-22:22;
+            float y=Mathf.Max(10,Mathf.Min(active?Screen.height/factor*.30f:22,Screen.height/factor-height-10));
+            Bubble(new Rect(x,y,width,height),new Color(.045f,.075f,.11f,opacity),16);
+            Bubble(new Rect(x+14,y+14,7,7),Mint,4);
+            GUI.Label(new Rect(x+27,y+7,inner-13,26),"ROR2  /  COMPANION",titleStyle);
+            float cursor=y+35;
+            void Line(string value,GUIStyle style) {
+                float hh=H(value,style);
+                if(hh==0)return;
+                GUI.Label(new Rect(x+14,cursor,inner,hh),value,style);cursor+=hh;
             }
-            foreach(var line in lines){GUI.Label(new Rect(x+14,y,width-28,29),line,text);y+=29;}
-            GUI.Label(new Rect(x+14,y,width-28,28),"F8: hide / show  |  Suggested items",text);
-            drawn=true; lastDraw=Time.realtimeSinceStartup; Frames++;
-            return true;
-        } finally {GUI.matrix=old; GUI.color=oldColor;GUI.backgroundColor=oldBg;GUI.contentColor=oldContent;GUI.depth=oldDepth;}
+            Line(subtitle,bodyStyle);Line(rules,smallStyle);Line(notice,smallStyle);Line(fixedName,bodyStyle);
+            foreach(var row in rec) {
+                if(row.Item1!="") {
+                    Color color=TierColor(row.Item1);
+                    Bubble(new Rect(x+14,cursor+3,inner,22),new Color(color.r*.26f,color.g*.26f,color.b*.26f,opacity),8);
+                    headingStyle.normal.textColor=color;
+                    GUI.Label(new Rect(x+22,cursor+2,inner-14,25),row.Item1.ToUpperInvariant()+"  •  TOP PICKS",headingStyle);
+                    cursor+=28;
+                } else Line(row.Item2,bodyStyle);
+            }
+            Line("F8  •  Hide / show",smallStyle);
+            drawn=true;lastDraw=Time.realtimeSinceStartup;Frames++;return true;
+        } finally {GUI.matrix=old;GUI.color=oldColor;GUI.backgroundColor=oldBg;GUI.contentColor=oldContent;GUI.depth=oldDepth;}
     }
 }
