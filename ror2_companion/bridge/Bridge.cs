@@ -7,59 +7,98 @@ using BepInEx;
 using RoR2;
 using UnityEngine;
 
-[BepInPlugin("com.yaffs.ror2companion", "RoR2 Companion Bridge", "0.2.5")]
+[BepInPlugin("com.yaffs.ror2companion", "RoR2 Companion Bridge", "0.2.7")]
 public class Bridge : BaseUnityPlugin {
     NativeHud hud;
+    GameObject hudObject;
     float next;
-    string hudError = "";
-    bool inputFailed;
-    bool drawFailed;
-    string HudJson() { return ",\"hud_status\":"+Q(hud.Status)+",\"hud_error\":"+Q(hudError); }
     string path;
+    string dataError = "", ruleError = "", inputError = "", rendererError = "";
+    bool inputFailed;
+    string RulesFallback() { return ",\"phase\":\"unknown\",\"difficulty\":\"Unknown\",\"rules_known\":false,\"expansions\":[],\"artifacts\":[],\"bridge_version\":\"0.2.7\""; }
+    string HudJson() {
+        return ",\"hud_status\":"+Q(hud.Status)+",\"hud_error\":"+Q(rendererError)+",\"data_error\":"+Q(dataError)+",\"rule_error\":"+Q(ruleError)+",\"input_error\":"+Q(inputError)+",\"hud_frames\":"+hud.Frames;
+    }
     void Awake() {
         path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Yaffs", "RoR2Companion", "run.json");
         Directory.CreateDirectory(Path.GetDirectoryName(path));
         hud = new NativeHud(Path.GetDirectoryName(path));
-        Logger.LogInfo("Native HUD 0.2.5 initialized");
+        // A minimal heartbeat does not depend on the rulebook, inventory or renderer.
+        try { Publish("{\"active\":false"+RulesFallback()+HudJson()+"}"); }
+        catch(Exception e) { Logger.LogError("Initial heartbeat: "+e); }
+        try {
+            hudObject = new GameObject("Yaffs Companion HUD");
+            DontDestroyOnLoad(hudObject);
+            var renderer = hudObject.AddComponent<CompanionHudRenderer>();
+            renderer.DrawFrame = Render;
+        } catch(Exception e) { rendererError=e.Message; Logger.LogError("HUD initialization: "+e); }
+        Logger.LogInfo("RoR2 Companion Bridge 0.2.7 initialized");
     }
     static string Q(string s) {
         var b = new StringBuilder("\"");
         foreach(char c in s ?? "") { if(c=='"' || c=='\\') b.Append('\\').Append(c); else if(c<32) b.Append("\\u").Append(((int)c).ToString("x4")); else b.Append(c); }
         return b.Append('"').ToString();
     }
+    void Hotkey() { if (Input.GetKeyDown(KeyCode.F8)) hud.Toggle(); }
     void Update() {
         if (!inputFailed) {
-            try { if (Input.GetKeyDown(KeyCode.F8)) hud?.Toggle(); }
-            catch(Exception e) { inputFailed=true; Logger.LogWarning("HUD hotkey unavailable: "+e); }
+            try { Hotkey(); }
+            catch(Exception e) { inputFailed=true; inputError=e.Message; Logger.LogWarning("HUD hotkey unavailable: "+e); }
         }
         if(Time.unscaledTime < next) return;
         next = Time.unscaledTime + 1f;
-        try {
-            hud.ReadSettings();
-            hud.ReadRules();
-            var user = LocalUserManager.GetFirstLocalUser();
-            var master = user == null ? null : user.cachedMaster;
-            if(!Run.instance || !master || !master.inventory) { hud.Clear(); Publish("{\"active\":false"+hud.RulesJson+HudJson()+"}"); return; }
-            var body = master.GetBody();
-            var prefab = master.bodyPrefab;
-            var cb = body ? body : (prefab ? prefab.GetComponent<CharacterBody>() : null);
-            if(!cb) { hud.Clear(); Publish("{\"active\":false"+hud.RulesJson+HudJson()+"}"); return; }
-            var items = new List<string>();
-            var inventory = new Dictionary<string,int>();
-            for(int i=0;i<ItemCatalog.itemCount;i++) {
-                var def = ItemCatalog.GetItemDef((ItemIndex)i);
-                int count=master.inventory.GetItemCountEffective((ItemIndex)i);
-                if(def && count>0) { var name=Language.GetString(def.nameToken); inventory[name]=count; items.Add(Q(name)+":"+count); }
-            }
-            hud.Snapshot(Language.GetString(cb.baseNameToken), Run.instance.stageClearCount+1, inventory);
-            Publish("{\"active\":true,\"survivor\":"+Q(Language.GetString(cb.baseNameToken))+",\"stage\":"+(Run.instance.stageClearCount+1)+",\"inventory\":{"+string.Join(",",items)+"}"+hud.RulesJson+HudJson()+"}");
-        } catch(Exception e) { Logger.LogWarning(e.Message); }
+        string rules=RulesFallback();
+        try { hud.ReadSettings(); }
+        catch(Exception e) { Logger.LogWarning("HUD settings: "+e.Message); }
+        try { hud.ReadRules(); rules=hud.RulesJson; ruleError=hud.RuleError; }
+        catch(Exception e) {
+            if(ruleError!=e.Message) Logger.LogWarning("Run rules: "+e);
+            ruleError=e.Message;
+        }
+        string snapshot="{\"active\":false";
+        try { snapshot=CollectRun(); dataError=""; }
+        catch(Exception e) {
+            hud.Clear();
+            if(dataError!=e.Message) Logger.LogError("Run data: "+e);
+            dataError=e.Message;
+        }
+        try { Publish(snapshot+rules+HudJson()+"}"); }
+        catch(Exception e) { Logger.LogWarning("Heartbeat write: "+e.Message); }
     }
-    void OnGUI() { try { hud?.Draw(); if(drawFailed) { drawFailed=false; hudError=""; } } catch(Exception e) { hudError=e.Message; if(!drawFailed) Logger.LogError("HUD rendering: "+e); drawFailed=true; } }
+    string CollectRun() {
+        var user = LocalUserManager.GetFirstLocalUser();
+        var master = user == null ? null : user.cachedMaster;
+        if(!Run.instance || !master || !master.inventory) { hud.Clear(); return "{\"active\":false"; }
+        var body = master.GetBody();
+        var prefab = master.bodyPrefab;
+        var cb = body ? body : (prefab ? prefab.GetComponent<CharacterBody>() : null);
+        if(!cb) { hud.Clear(); return "{\"active\":false"; }
+        var items = new List<string>();
+        var inventory = new Dictionary<string,int>();
+        for(int i=0;i<ItemCatalog.itemCount;i++) {
+            var def = ItemCatalog.GetItemDef((ItemIndex)i);
+            int count=master.inventory.GetItemCountEffective((ItemIndex)i);
+            if(def && count>0) { var name=Language.GetString(def.nameToken); inventory[name]=count; items.Add(Q(name)+":"+count); }
+        }
+        hud.Snapshot(Language.GetString(cb.baseNameToken), Run.instance.stageClearCount+1, inventory);
+        return "{\"active\":true,\"survivor\":"+Q(Language.GetString(cb.baseNameToken))+",\"stage\":"+(Run.instance.stageClearCount+1)+",\"inventory\":{"+string.Join(",",items)+"}";
+    }
+    void Render() {
+        try { if(hud.Draw()) rendererError=""; }
+        catch(Exception e) { if(rendererError!=e.Message) Logger.LogError("HUD rendering: "+e); rendererError=e.Message; }
+    }
     void Publish(string json) {
         string temp=path+".tmp";
         File.WriteAllText(temp,json,new UTF8Encoding(false));
         if(File.Exists(path)) File.Replace(temp,path,null); else File.Move(temp,path);
     }
-    void OnDestroy() { try { if(File.Exists(path)) File.Delete(path); } catch {} }
+    void OnDestroy() {
+        if(hudObject) Destroy(hudObject);
+        try { if(File.Exists(path)) File.Delete(path); } catch {}
+    }
+}
+
+public sealed class CompanionHudRenderer : MonoBehaviour {
+    public Action DrawFrame;
+    void OnGUI() { DrawFrame?.Invoke(); }
 }

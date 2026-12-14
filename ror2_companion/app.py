@@ -239,6 +239,7 @@ class App:
         tk.Label(right,textvariable=self.hud_status,bg=PANEL,fg=MUTED,wraplength=300,justify='left').pack(anchor='w',pady=6)
         self.button(right,'Install / update game bridge',self.install_bridge).pack(fill='x',pady=(12,6))
         self.button(right,'Open data folder',lambda:os.startfile(ROOT)).pack(fill='x')
+        self.button(right,'Copy HUD diagnostics',self.copy_diagnostics).pack(fill='x',pady=(6,0))
         hist=Card(content);hist.grid(row=1,column=0,columnspan=2,sticky='ew',pady=(0,12))
         self.label(hist.body,'◷  Activity / detected changes',17,FG)
         self.history=tk.Listbox(hist.body,height=7,bg='#0c1524',fg=FG,selectbackground='#28445c',relief='flat',highlightthickness=0,font=('Segoe UI',10))
@@ -308,7 +309,12 @@ class App:
                 bridge=raw.get('bridge_version','legacy')
                 self.link.set('Live bridge • '+bridge)
                 self.hud_status.set('HUD: '+str(raw.get('hud_status','Old bridge — reinstall recommended')))
-                if raw.get('hud_error'): self.hud_status.set('HUD error: '+str(raw['hud_error']))
+                details=[]
+                for key,label in [('hud_error','HUD'),('data_error','Run data'),('rule_error','Rules'),('input_error','Hotkey')]:
+                    if raw.get(key): details.append(label+': '+str(raw[key]))
+                if raw.get('hud_frames') is not None: details.insert(0,'Draw frames: '+str(raw['hud_frames']))
+                if bridge!='0.2.7': details.insert(0,'Install the v0.2.7 bridge with the game closed.')
+                if details: self.hud_status.set(self.hud_status.get()+'\n'+'\n'.join(details))
                 self.indicator.set_colors(bg='#164238',fg=ACCENT)
             self.heartbeat.set(f'Last packet {age:.1f}s ago  •  {self.packets} reads')
         except (OSError,ValueError,TypeError) as exc:
@@ -337,6 +343,20 @@ class App:
             self.ack.set('Saved locally • game acknowledgement unavailable')
             self.log('HUD settings saved to disk')
         except OSError as e: messagebox.showerror('HUD',str(e),parent=self.root)
+    def copy_diagnostics(self):
+        lines=['Companion '+VERSION,self.link.get(),self.heartbeat.get(),self.hud_status.get()]
+        for name in ('run.json','bridge-build.log'):
+            try:
+                p=ROOT/name
+                with p.open('r',encoding='utf-8',errors='replace') as f:
+                    if name=='bridge-build.log':
+                        from collections import deque
+                        body=''.join(deque(f,maxlen=40))
+                    else: body=f.read(16000)
+                lines.append(name+':\n'+body)
+            except OSError: lines.append(name+': missing')
+        self.root.clipboard_clear();self.root.clipboard_append('\n\n'.join(lines))
+        self.status.set('HUD diagnostics copied — paste into chat')
     def install_bridge(self):
         if messagebox.askyesno('Bridge','Close Risk of Rain 2 before continuing. Is it closed?',parent=self.root):
             try: os.startfile((Path(sys.executable).resolve().parent if getattr(sys,'frozen',False) else Path(__file__).resolve().parent)/'Install_Bridge.bat')

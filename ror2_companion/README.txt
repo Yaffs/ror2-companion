@@ -1,3 +1,5 @@
+0.2.7 — HUD recovery and diagnostics. Close the game and reinstall the bridge after updating. A small HUD test badge appears in menus/lobby when enabled. The HUD is rendered on a dedicated persistent Unity object; game-data and rules errors are reported separately. Use Copy HUD diagnostics if a problem persists. The installer saves its build log and verifies the copied DLL. Game compilation/rendering requires testing on your PC.
+
 0.2.3: Desktop rounded settings dashboard and telemetry activity history. Compatible with bridge 0.2.2; no bridge reinstall required. Unknown rule fields remain unknown; saving settings does not prove the game applied them. Activity is session-only.
 
 ROR2 COMPANION 0.2.2 — NATIVE HUD PREVIEW
