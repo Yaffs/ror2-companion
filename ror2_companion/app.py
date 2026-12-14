@@ -330,8 +330,9 @@ class App:
                 details=[]
                 for key,label in [('hud_error','HUD'),('data_error','Run data'),('rule_error','Rules'),('input_error','Hotkey'),('choice_error','Pickup observer')]:
                     if raw.get(key): details.append(label+': '+str(raw[key]))
+                if raw.get('choice_detail'): details.append('Picker: '+str(raw['choice_detail']))
                 if raw.get('hud_frames') is not None: details.insert(0,'Draw frames: '+str(raw['hud_frames']))
-                if bridge!='0.2.8': details.insert(0,'Install the v0.2.8 bridge with the game closed.')
+                if bridge!='0.2.9': details.insert(0,'Install the v0.2.9 bridge with the game closed.')
                 if details: self.hud_status.set(self.hud_status.get()+'\n'+'\n'.join(details))
                 self.indicator.set_colors(bg='#164238',fg=ACCENT)
             self.heartbeat.set(f'Last packet {age:.1f}s ago  •  {self.packets} reads')

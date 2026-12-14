@@ -7,7 +7,7 @@ using BepInEx;
 using RoR2;
 using UnityEngine;
 
-[BepInPlugin("com.yaffs.ror2companion", "RoR2 Companion Bridge", "0.2.8")]
+[BepInPlugin("com.yaffs.ror2companion", "RoR2 Companion Bridge", "0.2.9")]
 public class Bridge : BaseUnityPlugin {
     NativeHud hud;
     GameObject hudObject;
@@ -16,9 +16,9 @@ public class Bridge : BaseUnityPlugin {
     string path;
     string dataError = "", ruleError = "", inputError = "", rendererError = "";
     bool inputFailed;
-    string RulesFallback() { return ",\"phase\":\"unknown\",\"difficulty\":\"Unknown\",\"rules_known\":false,\"expansions\":[],\"artifacts\":[],\"bridge_version\":\"0.2.8\""; }
+    string RulesFallback() { return ",\"phase\":\"unknown\",\"difficulty\":\"Unknown\",\"rules_known\":false,\"expansions\":[],\"artifacts\":[],\"bridge_version\":\"0.2.9\""; }
     string HudJson() {
-        return ",\"hud_status\":"+Q(hud.Status)+",\"hud_error\":"+Q(rendererError)+",\"data_error\":"+Q(dataError)+",\"rule_error\":"+Q(ruleError)+",\"input_error\":"+Q(inputError)+",\"hud_frames\":"+hud.Frames+",\"choice_status\":"+Q(hud.Choice.Kind)+",\"choice_rarity\":"+Q(hud.Choice.Rarity)+",\"choice_count\":"+hud.Choice.Options.Count+",\"choice_error\":"+Q(pickupError);
+        return ",\"hud_status\":"+Q(hud.Status)+",\"hud_error\":"+Q(rendererError)+",\"data_error\":"+Q(dataError)+",\"rule_error\":"+Q(ruleError)+",\"input_error\":"+Q(inputError)+",\"hud_frames\":"+hud.Frames+",\"choice_status\":"+Q(hud.Choice.Kind)+",\"choice_rarity\":"+Q(hud.Choice.Rarity)+",\"choice_count\":"+hud.Choice.Options.Count+",\"choice_error\":"+Q(pickupError)+",\"choice_detail\":"+Q(hud.Choice.Detail);
     }
     void Awake() {
         path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Yaffs", "RoR2Companion", "run.json");
@@ -33,7 +33,7 @@ public class Bridge : BaseUnityPlugin {
             var renderer = hudObject.AddComponent<CompanionHudRenderer>();
             renderer.DrawFrame = Render;
         } catch(Exception e) { rendererError=e.Message; Logger.LogError("HUD initialization: "+e); }
-        Logger.LogInfo("RoR2 Companion Bridge 0.2.8 initialized");
+        Logger.LogInfo("RoR2 Companion Bridge 0.2.9 initialized");
     }
     static string Q(string s) {
         var b = new StringBuilder("\"");

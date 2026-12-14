@@ -98,7 +98,7 @@ public sealed class NativeHud {
                 known = true;
             }
         } catch (Exception e) { known = false; RuleError = e.Message; }
-        RulesJson = ",\"phase\":"+Q(phase)+",\"difficulty\":"+Q(difficulty)+",\"rules_known\":"+(known?"true":"false")+",\"expansions\":"+Names(expansions)+",\"artifacts\":"+Names(artifacts)+",\"bridge_version\":\"0.2.8\"";
+        RulesJson = ",\"phase\":"+Q(phase)+",\"difficulty\":"+Q(difficulty)+",\"rules_known\":"+(known?"true":"false")+",\"expansions\":"+Names(expansions)+",\"artifacts\":"+Names(artifacts)+",\"bridge_version\":\"0.2.9\"";
         rulesKnown = known;
     }
     bool rulesKnown;
@@ -263,7 +263,7 @@ public sealed class NativeHud {
             string subtitle=active?survivor+"  •  Stage "+stage+"  •  "+difficulty:"Bridge online  •  Start a run";
             string rules=active?RuleSummary():"";
             string notice=active?(mode=="Compact"?"":mode=="Full"?"All supported rarities":Choice.Kind=="selection"?"CHOOSE AN ITEM":Choice.Kind=="essence"?"COMMAND ESSENCE NEARBY":Choice.Kind=="fixed"?"FIXED PICKUP  •  "+Choice.Rarity:"Waiting for a nearby item choice"):"";
-            if(active&&mode=="Auto"&&(Choice.Kind=="essence"||Choice.Kind=="selection")&&Choice.Options.Count==0)notice+=" — choices unreadable";
+            if(active&&mode=="Auto"&&(Choice.Kind=="essence"||Choice.Kind=="selection")&&Choice.Options.Count==0)notice+=(string.IsNullOrEmpty(Choice.Rarity)?"":"  •  "+Choice.Rarity)+" — no readable choices";
             string fixedName=active&&mode=="Auto"&&Choice.Kind=="fixed"?Choice.Name:"";
             var rec=active?Recommendations():new List<Tuple<string,string>>();
             float H(string value,GUIStyle style) { return string.IsNullOrEmpty(value)?0:Mathf.Max(20,style.CalcHeight(new GUIContent(value),inner))+3; }
