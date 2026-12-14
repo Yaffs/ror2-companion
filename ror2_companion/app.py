@@ -1,4 +1,4 @@
-import os, json, time, threading, queue, subprocess
+import os, json, time, threading, queue, subprocess, sys
 from pathlib import Path
 import tkinter as tk
 from tkinter import ttk, messagebox, simpledialog
@@ -12,7 +12,7 @@ VERSION = updater.VERSION
 BG='#090f1b'; PANEL='#141f30'; FG='#eef4ff'; MUTED='#9aaec7'; ACCENT='#69f0d1'; BORDER='#294057'
 
 class Rounded(tk.Canvas):
-    def __init__(self,parent,fill=PANEL,radius=18,**kw):
+    def __init__(self,parent,fill=PANEL,radius=22,**kw):
         super().__init__(parent,bg=parent.cget('bg'),highlightthickness=0,bd=0,**kw)
         self.fill=fill;self.radius=radius
         self.bind('<Configure>',self.redraw)
@@ -34,9 +34,82 @@ class Card(Rounded):
         self.itemconfigure(self.window,width=max(1,e.width-32))
         self.fit()
 
+
+class Pill(Rounded):
+    def __init__(self,parent,text,command,selected=False):
+        self.text=text;self.command=command;self.selected=selected;self.hover=False;self.pressed=False
+        super().__init__(parent,fill='#244b58',radius=14,height=40,width=max(100,len(text)*8+30),takefocus=True,cursor='hand2')
+        self.bind('<Enter>',lambda e:self.state(True))
+        self.bind('<Leave>',lambda e:self.state(False))
+        self.bind('<ButtonPress-1>',self.press)
+        self.bind('<ButtonRelease-1>',self.release)
+        self.bind('<space>',lambda e:self.command())
+        self.bind('<Return>',lambda e:self.command())
+        self.bind('<FocusIn>',self.redraw);self.bind('<FocusOut>',self.redraw)
+    def state(self,value):
+        self.hover=value;self.redraw()
+    def press(self,e):
+        self.focus_set();self.pressed=True;self.redraw()
+    def release(self,e):
+        was=self.pressed;self.pressed=False;self.redraw()
+        if was and 0<=e.x<self.winfo_width() and 0<=e.y<self.winfo_height():self.command()
+    def redraw(self,e=None):
+        self.fill='#357264' if self.pressed else '#2c5863' if self.hover or self.selected else '#24364b'
+        super().redraw(e)
+        self.delete('label')
+        self.create_text(self.winfo_width()/2,self.winfo_height()/2,text=self.text,fill=ACCENT if self.selected else FG,font=('Segoe UI',10,'bold'),tags='label')
+        if self.focus_get()==self:self.create_rectangle(4,4,self.winfo_width()-4,self.winfo_height()-4,outline=ACCENT,tags='label')
+
+class SmoothSlider(tk.Canvas):
+    def __init__(self,parent,title,var,lo,hi):
+        super().__init__(parent,bg=PANEL,height=51,highlightthickness=0,takefocus=True,cursor='hand2')
+        self.title=title;self.var=var;self.lo=lo;self.hi=hi
+        self.bind('<Configure>',self.draw)
+        self.bind('<Button-1>',self.move);self.bind('<B1-Motion>',self.move)
+        self.bind('<Left>',lambda e:self.step(-.01));self.bind('<Right>',lambda e:self.step(.01))
+        self.bind('<Home>',lambda e:self.var.set(self.lo));self.bind('<End>',lambda e:self.var.set(self.hi))
+        self.bind('<FocusIn>',self.draw);self.bind('<FocusOut>',self.draw)
+        var.trace_add('write',lambda *args:self.draw())
+    def step(self,d):
+        self.var.set(round(max(self.lo,min(self.hi,self.var.get()+d)),2))
+    def move(self,e):
+        self.focus_set()
+        fraction=max(0,min(1,(e.x-12)/max(1,self.winfo_width()-24)))
+        self.var.set(round(self.lo+fraction*(self.hi-self.lo),2))
+    def draw(self,e=None):
+        self.delete('all');w=self.winfo_width()
+        if w<25:return
+        x=12+(w-24)*max(0,min(1,(self.var.get()-self.lo)/(self.hi-self.lo)))
+        self.create_text(1,10,anchor='w',text=self.title,fill=MUTED,font=('Segoe UI',10))
+        self.create_text(w-1,10,anchor='e',text=f'{self.var.get():.0%}',fill=FG,font=('Segoe UI',10,'bold'))
+        self.create_line(12,34,w-12,34,fill='#24364b',width=7,capstyle='round')
+        self.create_line(12,34,x,34,fill=ACCENT,width=7,capstyle='round')
+        self.create_oval(x-8,26,x+8,42,fill=ACCENT,outline=FG if self.focus_get()==self else ACCENT)
+
+class Toggle(tk.Canvas):
+    def __init__(self,parent,text,var):
+        super().__init__(parent,bg=PANEL,height=32,highlightthickness=0,takefocus=True,cursor='hand2')
+        self.text=text;self.var=var
+        self.bind('<Configure>',self.draw);self.bind('<Button-1>',self.flip);self.bind('<space>',self.flip)
+        self.bind('<FocusIn>',self.draw);self.bind('<FocusOut>',self.draw)
+        var.trace_add('write',lambda *args:self.draw())
+    def flip(self,e=None):
+        self.focus_set();self.var.set(not self.var.get())
+    def draw(self,e=None):
+        self.delete('all');w=self.winfo_width()
+        if w<60:return
+        self.create_text(0,16,anchor='w',text=self.text,fill=FG,font=('Segoe UI',10))
+        self.create_line(w-35,16,w-12,16,width=20,capstyle='round',fill='#287d6a' if self.var.get() else '#34445a')
+        x=w-12 if self.var.get() else w-35
+        self.create_oval(x-7,9,x+7,23,fill=ACCENT if self.var.get() else MUTED,outline=FG if self.focus_get()==self else '')
+
 class App:
     def __init__(self,root):
-        self.root=root;root.title('ROR2 Companion | '+VERSION);root.geometry('1080x740');root.minsize(760,510);root.configure(bg=BG)
+        self.root=root;root.title('ROR2 Companion | '+VERSION);root.geometry('1080x740');root.minsize(860,510);root.configure(bg=BG)
+        icon=Path(getattr(sys,'_MEIPASS',Path(__file__).parent))/'RoR2Companion.ico'
+        if icon.exists():
+            try:root.iconbitmap(str(icon))
+            except tk.TclError:pass
         self.update_queue=queue.Queue();self.updating=False
         self.status=tk.StringVar(value='Ready');self.link=tk.StringVar(value='Waiting for bridge')
         self.heartbeat=tk.StringVar(value='No valid packets received');self.ack=tk.StringVar(value='Settings not changed')
@@ -59,6 +132,11 @@ class App:
         self.indicator.pack(side='left')
         tk.Label(strip,textvariable=self.heartbeat,bg=BG,fg=MUTED).pack(side='left',padx=12)
         tk.Label(strip,text='v'+VERSION,bg=BG,fg=MUTED).pack(side='right')
+        nav=tk.Frame(root,bg=BG);nav.pack(fill='x',padx=22,pady=(0,10))
+        self.nav={}
+        for title in ('Overview','Overlay settings','Live detection','Activity'):
+            p=Pill(nav,title,lambda t=title:self.navigate(t),selected=title=='Overview')
+            p.pack(side='left',padx=(0,6));self.nav[title]=p
         # Scrollable content keeps controls accessible on smaller displays.
         shell=tk.Frame(root,bg=BG);shell.pack(fill='both',expand=True,padx=22)
         canvas=tk.Canvas(shell,bg=BG,highlightthickness=0)
@@ -67,21 +145,23 @@ class App:
         content=tk.Frame(canvas,bg=BG);wid=canvas.create_window(0,0,window=content,anchor='nw')
         canvas.bind('<Configure>',lambda e:canvas.itemconfigure(wid,width=e.width))
         content.bind('<Configure>',lambda e:canvas.configure(scrollregion=canvas.bbox('all')))
-        root.bind('<MouseWheel>',lambda e:canvas.yview_scroll(-int(e.delta/120),'units'))
+        self.scroll_target=None;self.scroll_job=None
+        root.bind('<MouseWheel>',self.scroll)
+        self.canvas=canvas
         content.columnconfigure(0,weight=1,uniform='columns');content.columnconfigure(1,weight=1,uniform='columns')
         a=Card(content);a.grid(row=0,column=0,sticky='new',padx=(0,8),pady=(0,12))
         b=Card(content);b.grid(row=0,column=1,sticky='new',padx=(8,0),pady=(0,12))
         left=a.body;right=b.body
-        self.label(left,'Overlay settings',17,ACCENT)
-        ttk.Checkbutton(left,text='Enable in-game HUD',variable=self.enabled).pack(anchor='w',pady=6)
-        ttk.Checkbutton(left,text='Show expansions and artifacts',variable=self.rules).pack(anchor='w',pady=6)
+        self.label(left,'⚙  Overlay settings',17,FG)
+        Toggle(left,'In-game HUD',self.enabled).pack(fill='x',pady=5)
+        Toggle(left,'Show run settings',self.rules).pack(fill='x',pady=5)
         self.label(left,'Position');ttk.Combobox(left,textvariable=self.side,values=['Left','Right'],state='readonly').pack(fill='x')
         for title,var,lo,hi in [('Opacity',self.opacity,.35,1),('Scale',self.scale,.75,1.5)]:
-            self.label(left,title);tk.Scale(left,from_=lo,to=hi,resolution=.05,orient='horizontal',variable=var,bg=PANEL,fg=FG,highlightthickness=0,troughcolor='#28445c',activebackground=ACCENT).pack(fill='x')
+            SmoothSlider(left,title,var,lo,hi).pack(fill='x',pady=4)
         self.label(left,'Recommendations per rarity');ttk.Combobox(left,textvariable=self.picks,values=['1','2','3'],state='readonly').pack(fill='x')
         self.button(left,'Save HUD settings',self.save).pack(fill='x',pady=(12,6))
         tk.Label(left,textvariable=self.ack,bg=PANEL,fg=MUTED,wraplength=280,justify='left').pack(anchor='w')
-        self.label(right,'Live detection',17,ACCENT)
+        self.label(right,'◉  Live detection',17,FG)
         self.field_labels={}
         for k in FIELDS:
             row=tk.Frame(right,bg=PANEL);row.pack(fill='x',pady=3)
@@ -91,18 +171,51 @@ class App:
         self.button(right,'Install / update game bridge',self.install_bridge).pack(fill='x',pady=(12,6))
         self.button(right,'Open data folder',lambda:os.startfile(ROOT)).pack(fill='x')
         hist=Card(content);hist.grid(row=1,column=0,columnspan=2,sticky='ew',pady=(0,12))
-        self.label(hist.body,'Activity / detected changes',17,ACCENT)
+        self.label(hist.body,'◷  Activity / detected changes',17,FG)
         self.history=tk.Listbox(hist.body,height=7,bg='#0c1524',fg=FG,selectbackground='#28445c',relief='flat',highlightthickness=0,font=('Segoe UI',10))
         self.history.pack(fill='x',pady=8)
+        self.history.bind('<MouseWheel>',lambda e:(self.history.yview_scroll(-int(e.delta/120),'units'),'break')[1])
         self.button(hist.body,'Clear activity',lambda:self.history.delete(0,'end')).pack(anchor='e')
         footer=tk.Frame(root,bg=BG);footer.pack(fill='x',padx=22,pady=8)
         tk.Label(footer,textvariable=self.status,bg=BG,fg=MUTED).pack(side='left')
         tk.Label(footer,text='F8  •  Toggle in-game HUD',bg=BG,fg=MUTED).pack(side='right')
+        self.canvas=canvas;self.cards=(a,b,hist);self.nav_target='Overview'
         self.poll()
+    def scroll(self,event):
+        c=self.canvas
+        bounds=c.bbox('all')
+        if not bounds:return
+        height=max(1,bounds[3]-bounds[1]);first,last=c.yview()
+        if last-first>=1:return
+        target=first if self.scroll_target is None else self.scroll_target
+        self.scroll_target=max(0,min(1-(last-first),target-event.delta/120*100/height))
+        if self.scroll_job is None:self.animate_scroll()
+        return 'break'
+    def animate_scroll(self):
+        first=self.canvas.yview()[0];delta=self.scroll_target-first
+        if abs(delta)<.002:
+            self.canvas.yview_moveto(self.scroll_target);self.scroll_target=None;self.scroll_job=None
+        else:
+            self.canvas.yview_moveto(first+delta*.32)
+            self.scroll_job=self.root.after(16,self.animate_scroll)
+    def navigate(self,title):
+        if self.scroll_job is not None:self.root.after_cancel(self.scroll_job)
+        self.scroll_job=None;self.scroll_target=None
+        self.nav_target=title
+        a,b,hist=self.cards
+        for card in self.cards:card.grid_remove()
+        if title=='Overview':
+            a.grid(row=0,column=0,columnspan=1,sticky='new',padx=(0,8));b.grid(row=0,column=1,columnspan=1,sticky='new',padx=(8,0));hist.grid(row=1,column=0,columnspan=2,sticky='ew')
+        else:
+            card={'Overlay settings':a,'Live detection':b,'Activity':hist}[title]
+            card.grid(row=0,column=0,columnspan=2,sticky='new',padx=0)
+        for name,button in self.nav.items():
+            button.selected=name==title;button.redraw()
+        self.canvas.yview_moveto(0)
     def label(self,p,t,size=11,color=FG):
         tk.Label(p,text=t,bg=p.cget('bg'),fg=color,font=('Segoe UI',size,'bold')).pack(anchor='w',pady=(6,3))
     def button(self,p,t,cmd):
-        return tk.Button(p,text=t,command=cmd,bg='#24435b',fg=FG,activebackground='#355970',activeforeground=FG,relief='flat',padx=12,pady=9,cursor='hand2')
+        return Pill(p,t,cmd)
     def log(self,text):
         self.history.insert(0,time.strftime('%H:%M:%S')+'  '+text)
         if self.history.size()>150:self.history.delete(150,'end')
@@ -119,7 +232,7 @@ class App:
                 for event in changes(self.previous,decoded):self.log(event)
                 self.previous=decoded;self.stamp=stamp;self.packets+=1;self.connected=True
                 for k,v in decoded.items():
-                    self.values[k].set(('Detected: ' if v is not None else '')+display(v))
+                    self.values[k].set(('✓  ' if v is not None else '')+display(v))
                     self.field_labels[k].configure(fg=ACCENT if v is not None else MUTED)
                 bridge=raw.get('bridge_version','legacy')
                 self.link.set('Live bridge • '+bridge)
@@ -152,7 +265,7 @@ class App:
         except OSError as e: messagebox.showerror('HUD',str(e),parent=self.root)
     def install_bridge(self):
         if messagebox.askyesno('Bridge','Close Risk of Rain 2 before continuing. Is it closed?',parent=self.root):
-            try: os.startfile(Path(__file__).resolve().parent/'Install_Bridge.bat')
+            try: os.startfile((Path(sys.executable).resolve().parent if getattr(sys,'frozen',False) else Path(__file__).resolve().parent)/'Install_Bridge.bat')
             except OSError as e: messagebox.showerror('Bridge',str(e),parent=self.root)
     def update_check(self):
         if self.updating:
