@@ -233,6 +233,8 @@ class App:
             SmoothSlider(left,title,var,lo,hi).pack(fill='x',pady=4)
         self.label(left,'Recommendations per rarity');Choices(left,self.picks,['1','2','3','4']).pack(fill='x')
         self.button(left,'Save HUD settings',self.save).pack(fill='x',pady=(12,6))
+        self.button(left,'Reset in-game layout',self.reset_layout).pack(fill='x',pady=(0,6))
+        tk.Label(left,text='In game: F7 edit • arrows move • PgUp/PgDn resize',bg=PANEL,fg=MUTED,wraplength=300,justify='left').pack(anchor='w',pady=4)
         tk.Label(left,textvariable=self.ack,bg=PANEL,fg=MUTED,wraplength=280,justify='left').pack(anchor='w')
         self.label(right,'◉  Live detection',17,FG)
         self.field_labels={}
@@ -331,9 +333,11 @@ class App:
                 details=[]
                 for key,label in [('hud_error','HUD'),('data_error','Run data'),('rule_error','Rules'),('input_error','Hotkey'),('choice_error','Pickup observer')]:
                     if raw.get(key): details.append(label+': '+str(raw[key]))
+                if raw.get('layout_status'): details.append('Layout: '+str(raw['layout_status']))
+                if raw.get('layout_error'): details.append('Layout error: '+str(raw['layout_error']))
                 if raw.get('choice_detail'): details.append('Picker: '+str(raw['choice_detail']))
                 if raw.get('hud_frames') is not None: details.insert(0,'Draw frames: '+str(raw['hud_frames']))
-                if bridge!='0.2.9': details.insert(0,'Install the v0.2.9 bridge with the game closed.')
+                if bridge!='0.2.11': details.insert(0,'Install the v0.2.11 bridge with the game closed.')
                 if details: self.hud_status.set(self.hud_status.get()+'\n'+'\n'.join(details))
                 self.indicator.set_colors(bg='#164238',fg=ACCENT)
             self.heartbeat.set(f'Last packet {age:.1f}s ago  •  {self.packets} reads')
@@ -366,6 +370,11 @@ class App:
             self.ack.set('Saved locally • game acknowledgement unavailable')
             self.log('HUD settings saved to disk')
         except OSError as e: messagebox.showerror('HUD',str(e),parent=self.root)
+    def reset_layout(self):
+        try:
+            (ROOT/'hud-layout.cfg').unlink(missing_ok=True)
+            self.ack.set('Layout reset — game will use desktop defaults (exit F7 edit mode first)')
+        except OSError as e: messagebox.showerror('Layout reset',str(e),parent=self.root)
     def copy_diagnostics(self):
         lines=['Companion '+VERSION,self.link.get(),self.heartbeat.get(),self.hud_status.get()]
         for name in ('run.json','bridge-build.log'):

@@ -8,6 +8,11 @@ using UnityEngine;
 
 public sealed class NativeHud {
     readonly string settings;
+    readonly HudLayout layout;
+    public string LayoutStatus {get{return layout.Editing ? "Editing" : layout.Custom ? "Custom" : "Desktop default";}}
+    public string LayoutError {get{return layout.Error;}}
+    public void LayoutHotkey() {if(Input.GetKeyDown(KeyCode.F7)){hiddenByHotkey=false;layout.Toggle(right,scale);}layout.Tick(right,scale);}
+    public void SaveLayout() {layout.Finish();}
     bool visible = true, showRules = true, right = true;
     bool hiddenByHotkey;
     bool showExpansions=true, showArtifacts=true, hideIdle=false;
@@ -27,8 +32,8 @@ public sealed class NativeHud {
     float lastDraw = -100f;
     public int Frames { get; private set; }
     public string RuleError { get; private set; } = "";
-    public string Status { get { return !visible ? "Disabled in settings" : hiddenByHotkey ? "Hidden by F8" : active && hideIdle && mode=="Auto" && Choice.Kind=="idle" ? "Hidden while idle" : drawn && Time.realtimeSinceStartup-lastDraw<3f ? (active ? "Rendered in game" : "Lobby test rendered") : "Waiting for Unity draw"; } }
-    public NativeHud(string root) { settings = System.IO.Path.Combine(root, "hud.cfg"); }
+    public string Status { get { return layout.Editing ? "Editing overlay layout" : !visible ? "Disabled in settings" : hiddenByHotkey ? "Hidden by F8" : active && hideIdle && mode=="Auto" && Choice.Kind=="idle" ? "Hidden while idle" : drawn && Time.realtimeSinceStartup-lastDraw<3f ? (active ? "Rendered in game" : "Lobby test rendered") : "Waiting for Unity draw"; } }
+    public NativeHud(string root) { settings = System.IO.Path.Combine(root, "hud.cfg"); layout=new HudLayout(root); }
     static object Member(object obj, string name) {
         if (obj == null) return null;
         var t = obj.GetType();
@@ -98,11 +103,12 @@ public sealed class NativeHud {
                 known = true;
             }
         } catch (Exception e) { known = false; RuleError = e.Message; }
-        RulesJson = ",\"phase\":"+Q(phase)+",\"difficulty\":"+Q(difficulty)+",\"rules_known\":"+(known?"true":"false")+",\"expansions\":"+Names(expansions)+",\"artifacts\":"+Names(artifacts)+",\"bridge_version\":\"0.2.9\"";
+        RulesJson = ",\"phase\":"+Q(phase)+",\"difficulty\":"+Q(difficulty)+",\"rules_known\":"+(known?"true":"false")+",\"expansions\":"+Names(expansions)+",\"artifacts\":"+Names(artifacts)+",\"bridge_version\":\"0.2.11\"";
         rulesKnown = known;
     }
     bool rulesKnown;
     public void ReadSettings() {
+        layout.Load();
         try {
             if (!File.Exists(settings)) return;
             foreach (var line in File.ReadAllLines(settings)) {
@@ -125,7 +131,7 @@ public sealed class NativeHud {
         } catch(IOException) {}
     }
     public void Clear() { if(active) drawn=false; active=false; SetChoice(PickupContext.Empty()); }
-    public void Toggle() { hiddenByHotkey=!hiddenByHotkey; drawn=false; }
+    public void Toggle() { layout.Finish(); hiddenByHotkey=!hiddenByHotkey; drawn=false; }
     static readonly string[] Data = new string[] {
         "Soldier's Syringe|White|damage|8|0",
         "Lens-Maker's Glasses|White|damage|9|0",
@@ -164,9 +170,9 @@ public sealed class NativeHud {
         survivor=s; stage=st; active=true; ranked.Clear();
         bool dlc=rulesKnown && expansions.Any(x=>x.IndexOf("Survivors of the Void",StringComparison.OrdinalIgnoreCase)>=0);
         var totals=new Dictionary<string,int>();
-        foreach(var row in Data) { var a=row.Split('|'); int n; totals.TryGetValue(a[2],out n); totals[a[2]]=n+Count(inv,a[0]); }
+        foreach(var row in Data.Concat(BossAdvisor.Items)) { var a=row.Split('|'); int n; totals.TryGetValue(a[2],out n); totals[a[2]]=n+Count(inv,a[0]); }
 
-        foreach(var row in Data) {
+        foreach(var row in Data.Concat(BossAdvisor.Items)) {
             var a=row.Split('|'); string name=a[0],tier=a[1],kind=a[2]; int count=Count(inv,name);
             // Actual choice options are authoritative even when expansion telemetry is unavailable.
             if(name=="Tougher Times"&&Count(inv,"Safer Spaces")>0 || name=="Bustling Fungus"&&Count(inv,"Weeping Fungus")>0) continue;
@@ -184,6 +190,11 @@ public sealed class NativeHud {
                 if(kind=="mobility"||kind=="defense")score+=1;
             }
             if(artifacts.Any(x=>x.IndexOf("Glass",StringComparison.OrdinalIgnoreCase)>=0)&&kind=="defense")score+=2;
+            if(tier=="Yellow") {
+                // Pluripotent Larva / newly corrupted items are not assumed selectable.
+                if(Count(inv,"Newly Hatched Zoea")>0)continue;
+                score+=BossAdvisor.Bonus(name,s,inv);
+            }
             ranked.Add(Tuple.Create(tier,name,score));
         }
     }
@@ -229,7 +240,7 @@ public sealed class NativeHud {
         return string.Join("  •  ",tags);
     }
     bool IsDlcItem(string name) {
-        return Data.Any(row=>row.EndsWith("|1",StringComparison.Ordinal)&&row.StartsWith(name+"|",StringComparison.Ordinal));
+        return Data.Concat(BossAdvisor.Items).Any(row=>row.EndsWith("|1",StringComparison.Ordinal)&&row.StartsWith(name+"|",StringComparison.Ordinal));
     }
     List<Tuple<string,string>> Recommendations() {
         var result=new List<Tuple<string,string>>();
@@ -237,9 +248,9 @@ public sealed class NativeHud {
         bool full=mode=="Full";
         if(!full && Choice.Kind!="essence" && Choice.Kind!="selection")return result;
         bool dlc=rulesKnown && expansions.Any(x=>x.IndexOf("Survivors of the Void",StringComparison.OrdinalIgnoreCase)>=0);
-        var tiers=full?new[]{"White","Green","Red","Void"}:Choice.Options.Values.Distinct().OrderBy(x=>x).ToArray();
+        var tiers=full?new[]{"White","Green","Red","Yellow","Void"}:Choice.Options.Values.Distinct().OrderBy(x=>x).ToArray();
         foreach(var tier in tiers) {
-            var choices=ranked.Where(x=>x.Item1==tier && (full ? (dlc||!IsDlcItem(x.Item2)) : Choice.Options.ContainsKey(x.Item2) && Choice.Options[x.Item2]==tier))
+            var choices=ranked.Where(x=>x.Item1==tier && (full ? ((dlc||!IsDlcItem(x.Item2)) && (!BossAdvisor.Items.Any(row=>row.EndsWith("|AC",StringComparison.Ordinal)&&row.StartsWith(x.Item2+"|",StringComparison.Ordinal)) || (rulesKnown && expansions.Any(e=>e.IndexOf("Alloy",StringComparison.OrdinalIgnoreCase)>=0)))) : Choice.Options.ContainsKey(x.Item2) && Choice.Options[x.Item2]==tier))
                 .OrderByDescending(x=>x.Item3).ThenBy(x=>x.Item2).Take(picks).ToArray();
             if(full && choices.Length==0)continue;
             result.Add(Tuple.Create(tier,""));
@@ -250,10 +261,10 @@ public sealed class NativeHud {
     }
     // Layout is calculated before drawing, so long item names and rule labels wrap.
     public bool Draw() {
-        if(!visible||hiddenByHotkey||Event.current==null||Event.current.type!=EventType.Repaint)return false;
-        if(active&&hideIdle&&mode=="Auto"&&Choice.Kind=="idle")return false;
+        if((!layout.Editing&&(!visible||hiddenByHotkey))||Event.current==null||Event.current.type!=EventType.Repaint)return false;
+        if(!layout.Editing&&active&&hideIdle&&mode=="Auto"&&Choice.Kind=="idle")return false;
         if(Screen.width<1||Screen.height<1)return false;
-        float factor=Mathf.Min(Screen.width/1920f,Screen.height/1080f)*scale;
+        float factor=Mathf.Min(Screen.width/1920f,Screen.height/1080f)*(layout.Custom||layout.Editing?layout.Scale:scale);
         var old=GUI.matrix;var oldColor=GUI.color;var oldBg=GUI.backgroundColor;var oldContent=GUI.contentColor;var oldDepth=GUI.depth;
         try {
             GUI.depth=-10000;GUI.matrix=Matrix4x4.TRS(Vector3.zero,Quaternion.identity,new Vector3(factor,factor,1));
@@ -267,7 +278,8 @@ public sealed class NativeHud {
             string fixedName=active&&mode=="Auto"&&Choice.Kind=="fixed"?Choice.Name:"";
             var rec=active?Recommendations():new List<Tuple<string,string>>();
             float H(string value,GUIStyle style) { return string.IsNullOrEmpty(value)?0:Mathf.Max(20,style.CalcHeight(new GUIContent(value),inner))+3; }
-            float height=24+26+H(subtitle,bodyStyle)+H(rules,smallStyle)+H(notice,smallStyle)+H(fixedName,bodyStyle)+H("F8  •  Hide / show",smallStyle);
+            string footer=layout.Editing?"Arrows: move  •  PgUp/PgDn: resize\nHome: reset  •  F7: save & exit":"F7: move / resize  •  F8: hide";
+            float height=24+26+H(subtitle,bodyStyle)+H(rules,smallStyle)+H(notice,smallStyle)+H(fixedName,bodyStyle)+H(footer,smallStyle);
             foreach(var row in rec)height+=row.Item1!=""?28:H(row.Item2,bodyStyle);
             float maxFactor=Mathf.Min(Screen.width/(width+44),Screen.height/(height+20));
             if(factor>maxFactor) {
@@ -276,6 +288,11 @@ public sealed class NativeHud {
             }
             float x=right?Screen.width/factor-width-22:22;
             float y=Mathf.Max(10,Mathf.Min(active?Screen.height/factor*.30f:22,Screen.height/factor-height-10));
+            if(layout.Custom||layout.Editing) {
+                x=10+layout.X*Mathf.Max(0,Screen.width/factor-width-20);
+                y=10+layout.Y*Mathf.Max(0,Screen.height/factor-height-20);
+            }
+            if(layout.Editing)Bubble(new Rect(x-2,y-2,width+4,height+4),Mint,18);
             Bubble(new Rect(x,y,width,height),new Color(.045f,.075f,.11f,opacity),16);
             Bubble(new Rect(x+14,y+14,7,7),Mint,4);
             GUI.Label(new Rect(x+27,y+7,inner-13,26),"ROR2  /  COMPANION",titleStyle);
@@ -295,7 +312,7 @@ public sealed class NativeHud {
                     cursor+=28;
                 } else Line(row.Item2,bodyStyle);
             }
-            Line("F8  •  Hide / show",smallStyle);
+            Line(footer,smallStyle);
             drawn=true;lastDraw=Time.realtimeSinceStartup;Frames++;return true;
         } finally {GUI.matrix=old;GUI.color=oldColor;GUI.backgroundColor=oldBg;GUI.contentColor=oldContent;GUI.depth=oldDepth;}
     }
