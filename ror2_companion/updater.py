@@ -1,7 +1,7 @@
-import hashlib, json, re, zipfile, urllib.request, tempfile, os
+import hashlib, json, re, zipfile, urllib.request, tempfile, os, time
 from pathlib import Path
 
-VERSION = '0.2.19'
+VERSION = '0.2.20'
 
 
 def version(s):
@@ -35,19 +35,24 @@ def check(repo):
         raise ValueError(f'Release asset missing: {asset_name}')
     if not re.fullmatch(r'sha256:[0-9a-f]{64}', asset.get('digest') or ''):
         raise ValueError('GitHub SHA-256 digest missing on release ZIP')
+    asset=dict(asset)
+    asset['release_notes']=str(data.get('body') or '')[:12000]
     return tag, asset
 
 
-REQUIRED = ('app.py','engine.py','Launch.bat','updater.py','launcher.py','telemetry.py','Install_Bridge.bat','RoR2Companion.exe','bridge/Bridge.csproj')
+REQUIRED = ('app.py','engine.py','Launch.bat','updater.py','launcher.py','telemetry.py','Install_Bridge.bat','RoR2Companion.exe','bridge/Bridge.csproj','bridge/Bridge.cs','bridge/NativeHud.cs','bridge/StageRadar.cs','bridge/HudLayout.cs','bridge_setup.py','radar_preferences.py','tray.py')
 
-def install(tag, asset, root):
+def install(tag, asset, root, progress=lambda phase,done,total,speed:None):
     version(tag)
+    if not re.fullmatch(r'sha256:[0-9a-f]{64}',asset.get('digest') or ''):
+        raise ValueError('Invalid release checksum')
     dest = root / 'versions' / tag.lstrip('v')
     dest.parent.mkdir(parents=True, exist_ok=True)
     if dest.exists():
         try:
             if ((dest/'.verified-release').read_text(encoding='ascii')==asset['digest']
                     and all((dest/name).is_file() for name in REQUIRED)):
+                progress('Verified existing download',1,1,0)
                 return dest
         except OSError:pass
         raise ValueError('An incomplete or older package already exists at '+str(dest)+'. Rename that version folder before retrying; your settings are stored separately.')
@@ -55,6 +60,10 @@ def install(tag, asset, root):
         zip_path = Path(temp) / 'update.zip'
         digest = hashlib.sha256()
         total = 0
+        expected=asset.get('size') or 0
+        if not isinstance(expected,int) or expected<0 or expected>100_000_000:raise ValueError('Invalid release size')
+        started=time.monotonic();last_report=0.0
+        progress('Downloading',0,expected,0)
         with request(asset['browser_download_url']) as response, zip_path.open('wb') as fileobj:
             while True:
                 chunk = response.read(65536)
@@ -65,9 +74,15 @@ def install(tag, asset, root):
                     raise ValueError('Update too large')
                 digest.update(chunk)
                 fileobj.write(chunk)
+                now=time.monotonic()
+                if now-last_report>=.2:
+                    progress('Downloading',total,expected,total/max(.001,now-started));last_report=now
+        if expected and total!=expected:raise ValueError('Incomplete download')
+        progress('Verifying checksum',total,total,0)
         if 'sha256:' + digest.hexdigest() != asset['digest']:
             raise ValueError('Checksum mismatch')
 
+        progress('Extracting release',0,0,0)
         out = Path(temp) / 'payload'
         out.mkdir()
         with zipfile.ZipFile(zip_path) as archive:
@@ -86,4 +101,5 @@ def install(tag, asset, root):
             raise ValueError('Invalid application package')
         (src/'.verified-release').write_text(asset['digest'],encoding='ascii')
         os.replace(src, dest)
+        progress('Release installed',1,1,0)
     return dest

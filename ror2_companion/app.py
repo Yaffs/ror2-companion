@@ -204,7 +204,10 @@ class App:
         if icon.exists():
             try:root.iconbitmap(str(icon))
             except tk.TclError:pass
-        self.update_queue=queue.Queue();self.updating=False
+        self.update_queue=queue.Queue();self.updating=False;self.available_update=None
+        self.update_progress=tk.DoubleVar(value=0)
+        self.repo_var=tk.StringVar(value=self.read_update_repo())
+        self.auto_bridge=tk.BooleanVar(value=True);self.bridge_retry=None;self.last_bridge_result=None
         self.status=tk.StringVar(value='Ready');self.link=tk.StringVar(value='Waiting for bridge')
         self.heartbeat=tk.StringVar(value='No valid packets received');self.ack=tk.StringVar(value='Settings not changed')
         self.enabled=tk.BooleanVar(value=True);self.rules=tk.BooleanVar(value=True)
@@ -368,8 +371,21 @@ class App:
         columns(updates,[a,b])
         tk.Label(a.body,text='v'+VERSION,bg=PANEL,fg=FG,font=('Segoe UI',24,'bold')).pack(anchor='w')
         tk.Label(a.body,textvariable=self.status,bg=PANEL,fg=ACCENT,wraplength=400,justify='left').pack(anchor='w',pady=12)
+        tk.Label(a.body,textvariable=self.repo_var,bg=PANEL,fg=MUTED,wraplength=400,justify='left').pack(anchor='w')
         self.button(a.body,'Check for updates',self.update_check).pack(fill='x',pady=4)
-        tk.Label(b.body,text='Required bridge: 0.2.19\nClose the game before installing.',bg=PANEL,fg=MUTED,justify='left').pack(anchor='w',pady=5)
+        self.button(a.body,'Install update & restart',self.install_update).pack(fill='x',pady=4)
+        style.configure('Update.Horizontal.TProgressbar',troughcolor=HEADER,background=ACCENT,bordercolor=BORDER,lightcolor=ACCENT,darkcolor=ACCENT)
+        ttk.Progressbar(a.body,variable=self.update_progress,maximum=100,style='Update.Horizontal.TProgressbar').pack(fill='x',pady=8)
+        self.label(a.body,'Release notes')
+        self.notes_box=tk.Text(a.body,height=7,wrap='word',bg=HEADER,fg=FG,relief='flat',font=('Segoe UI',10),padx=8,pady=8)
+        self.notes_box.pack(fill='x',pady=4)
+        self.notes_box.bind('<MouseWheel>',lambda e:(self.notes_box.yview_scroll(-int(e.delta/120),'units'),'break')[1])
+        self.show_release_notes('Check for updates to view release notes.')
+        self.button(a.body,'Change update repository',self.change_update_repo).pack(fill='x',pady=4)
+        tk.Label(b.body,text='Required bridge: '+bridge_setup.BRIDGE_VERSION+'\nUses your saved profile. Closes no game processes; waits for the game to exit.',bg=PANEL,fg=MUTED,wraplength=400,justify='left').pack(anchor='w',pady=5)
+        self.bridge_installed=tk.StringVar(value='Installed bridge: checking')
+        tk.Label(b.body,textvariable=self.bridge_installed,bg=PANEL,fg=FG,wraplength=400,justify='left').pack(anchor='w')
+        Toggle(b.body,'Automatically update game bridge',self.auto_bridge).pack(fill='x',pady=6)
         for title,var in [('Game directory',self.bridge_game),('BepInEx profile directory',self.bridge_bep)]:
             self.label(b.body,title)
             row=tk.Frame(b.body,bg=PANEL);row.pack(fill='x',pady=(0,6))
@@ -400,12 +416,15 @@ class App:
         self.navigate('Overview')
         self.root.protocol('WM_DELETE_WINDOW',self.close_window)
         self.root.bind('<Destroy>',self.on_destroy,add='+')
-        for var in [self.enabled,self.rules,self.side,self.opacity,self.scale,self.picks,self.mode,self.show_expansions,self.show_artifacts,self.hide_idle,self.radar_enabled,self.radar_labels,self.radar_distances,self.radar_range,self.radar_limit,self.radar_interval,self.radar_display,self.close_to_tray,*self.radar_filters.values()]:
+        for var in [self.enabled,self.rules,self.side,self.opacity,self.scale,self.picks,self.mode,self.show_expansions,self.show_artifacts,self.hide_idle,self.radar_enabled,self.radar_labels,self.radar_distances,self.radar_range,self.radar_limit,self.radar_interval,self.radar_display,self.close_to_tray,self.auto_bridge,*self.radar_filters.values()]:
             var.trace_add('write',self.schedule_save)
         if '--smoke-test' not in sys.argv:
             self.tray.start()
             self.root.after(1200,lambda:self.update_check(automatic=True))
+            self.schedule_bridge_sync(2500)
+        self.auto_bridge.trace_add('write',lambda *_:self.schedule_bridge_sync(500) if '--smoke-test' not in sys.argv else None)
         self.root.after(150,self.poll_tray)
+        self.root.after(150,self.poll_updates)
         self.poll()
     def schedule_save(self,*args):
         if self.save_job is not None:self.root.after_cancel(self.save_job)
@@ -508,7 +527,6 @@ class App:
                 title.set('No game activity yet' if i==0 else '—');detail.set('Launch the modded game' if i==0 else '')
     def poll(self):
         self.poll_bridge()
-        self.update_poll()
         try:
             stamp=STATE.stat().st_mtime_ns
             age=max(0,time.time()-stamp/1e9)
@@ -547,7 +565,7 @@ class App:
                     if radar_stage!=self.last_radar_stage and radar_stage[1]:
                         self.log(f"Stage radar: stage {raw.get('stage','?')} scan • {raw.get('radar_count',0)} found")
                     self.last_radar_stage=radar_stage
-                else:self.radar_status.set('Stage radar: old bridge '+str(bridge)+' — install required bridge 0.2.19')
+                else:self.radar_status.set('Stage radar: old bridge '+str(bridge)+' — required '+bridge_setup.BRIDGE_VERSION)
                 details=[]
                 for key,label in [('hud_error','HUD'),('data_error','Run data'),('rule_error','Rules'),('input_error','Hotkey'),('choice_error','Pickup observer')]:
                     if raw.get(key): details.append(label+': '+str(raw[key]))
@@ -560,7 +578,7 @@ class App:
                 if raw.get('layout_error'): details.append('Layout error: '+str(raw['layout_error']))
                 if raw.get('choice_detail'): details.append('Picker: '+str(raw['choice_detail']))
                 if raw.get('hud_frames') is not None: details.insert(0,'Draw frames: '+str(raw['hud_frames']))
-                if bridge!='0.2.19': details.insert(0,'Install the v0.2.19 bridge with the game closed.')
+                if bridge!=bridge_setup.BRIDGE_VERSION: details.insert(0,'Required bridge: '+bridge_setup.BRIDGE_VERSION+' — see Updates.')
                 if details: self.hud_status.set(self.hud_status.get()+'\n'+'\n'.join(details))
                 self.indicator.set_colors(bg=SOFT,fg=ACCENT)
             self.heartbeat.set(f'Last packet {age:.1f}s ago  •  {self.packets} reads')
@@ -583,6 +601,7 @@ class App:
         try:
             d=dict(line.split('=',1) for line in (ROOT/'hud.cfg').read_text().splitlines() if '=' in line)
             self.close_to_tray.set(d.get('close_to_tray','1')=='1')
+            self.auto_bridge.set(d.get('auto_bridge','1')=='1')
             self.radar_enabled.set(d.get('radar_enabled','1')=='1');self.radar_labels.set(d.get('radar_labels','1')=='1');self.radar_distances.set(d.get('radar_distances','1')=='1')
             self.radar_display.set(d.get('radar_display') if d.get('radar_display') in ('Outline','Both','Icons') else 'Both')
             self.radar_interval.set(normalize_scan_interval(d.get('radar_interval')))
@@ -599,7 +618,7 @@ class App:
         if self.save_job is not None:self.root.after_cancel(self.save_job);self.save_job=None
         try:
             tmp=ROOT/'hud.cfg.tmp'
-            tmp.write_text('\n'.join([f'enabled={int(self.enabled.get())}',f'rules={int(self.rules.get())}',f'right={int(self.side.get()=="Right")}',f'opacity={self.opacity.get()}',f'scale={self.scale.get()}',f'picks={self.picks.get()}',f'mode={self.mode.get()}',f'expansions={int(self.show_expansions.get())}',f'artifacts={int(self.show_artifacts.get())}',f'hide_idle={int(self.hide_idle.get())}',f'close_to_tray={int(self.close_to_tray.get())}',f'radar_enabled={int(self.radar_enabled.get())}',f'radar_labels={int(self.radar_labels.get())}',f'radar_distances={int(self.radar_distances.get())}',f'radar_range={0 if self.radar_range.get()=="All" else self.radar_range.get()}',f'radar_limit={self.radar_limit.get()}',f'radar_interval={normalize_scan_interval(self.radar_interval.get())}',f'radar_display={self.radar_display.get()}',*[f'radar_cat_{c}={int(var.get())}' for c,var in self.radar_filters.items()]]),encoding='ascii')
+            tmp.write_text('\n'.join([f'enabled={int(self.enabled.get())}',f'rules={int(self.rules.get())}',f'right={int(self.side.get()=="Right")}',f'opacity={self.opacity.get()}',f'scale={self.scale.get()}',f'picks={self.picks.get()}',f'mode={self.mode.get()}',f'expansions={int(self.show_expansions.get())}',f'artifacts={int(self.show_artifacts.get())}',f'hide_idle={int(self.hide_idle.get())}',f'close_to_tray={int(self.close_to_tray.get())}',f'auto_bridge={int(self.auto_bridge.get())}',f'radar_enabled={int(self.radar_enabled.get())}',f'radar_labels={int(self.radar_labels.get())}',f'radar_distances={int(self.radar_distances.get())}',f'radar_range={0 if self.radar_range.get()=="All" else self.radar_range.get()}',f'radar_limit={self.radar_limit.get()}',f'radar_interval={normalize_scan_interval(self.radar_interval.get())}',f'radar_display={self.radar_display.get()}',*[f'radar_cat_{c}={int(var.get())}' for c,var in self.radar_filters.items()]]),encoding='ascii')
             os.replace(tmp,ROOT/'hud.cfg')
             self.ack.set('Settings saved locally')
         except OSError as e: messagebox.showerror('HUD',str(e),parent=self.root)
@@ -630,11 +649,13 @@ class App:
         if game:self.bridge_game.set(game)
         if bep:self.bridge_bep.set(bep)
         self.bridge_install_status.set('Review detected paths. Choose the active profile manually if several exist.')
-    def save_bridge_preset(self):
+    def save_bridge_preset(self,schedule=True):
+        if self.bridge_building or self.updating:return None
         try:
             paths=bridge_setup.save_preset(ROOT,self.bridge_game.get(),self.bridge_bep.get())
             self.bridge_game.set(str(paths[0]));self.bridge_bep.set(str(paths[1]))
             self.bridge_install_status.set('Preset saved • ready for future updates')
+            if schedule:self.schedule_bridge_sync(1500)
             return paths
         except (OSError,ValueError) as e:
             self.bridge_install_status.set(str(e))
@@ -642,97 +663,153 @@ class App:
     def open_bridge_log(self):
         try:os.startfile(ROOT/'bridge-build.log')
         except OSError:messagebox.showinfo('Bridge','No bridge build log is available yet.',parent=self.root)
+    def schedule_bridge_sync(self, delay):
+        if self.bridge_retry is not None:
+            self.root.after_cancel(self.bridge_retry);self.bridge_retry=None
+        if not self.closing and '--smoke-test' not in sys.argv:
+            self.bridge_retry=self.root.after(delay,self.auto_bridge_sync)
+    def auto_bridge_sync(self):
+        self.bridge_retry=None
+        if self.closing:return
+        if self.updating or self.bridge_building:
+            self.schedule_bridge_sync(3000);return
+        paths=bridge_setup.confirmed_preset(ROOT)
+        if paths is None:
+            self.bridge_installed.set('Installed bridge: confirm a valid profile')
+            if self.auto_bridge.get():self.bridge_install_status.set('Save an installation preset to enable automatic bridge updates.')
+            return
+        if not self.auto_bridge.get():
+            current=bridge_setup.installed_version(ROOT,paths[1])
+            self.bridge_installed.set('Installed bridge: '+(current or 'unverified'))
+            self.bridge_install_status.set('Automatic bridge updates disabled. Manual installation is available.')
+            return
+        self.start_bridge_job(paths,automatic=True)
     def install_bridge(self):
         if self.bridge_building or self.updating:return
-        paths=self.save_bridge_preset()
+        paths=self.save_bridge_preset(schedule=False)
         if not paths:return
         if not messagebox.askyesno('Bridge','Install the bridge using your saved paths? Risk of Rain 2 must be closed.',parent=self.root):return
+        if self.bridge_building or self.updating:return
+        if self.bridge_retry is not None:self.root.after_cancel(self.bridge_retry);self.bridge_retry=None
+        self.start_bridge_job(paths,automatic=False)
+    def start_bridge_job(self,paths,automatic):
         self.bridge_building=True
-        self.bridge_install_status.set('Checking game and SDK…')
+        self.bridge_install_status.set('Checking installed bridge and game status…')
         source=Path(sys.executable).resolve().parent if getattr(sys,'frozen',False) else Path(__file__).resolve().parent
         def work():
             try:
-                result=bridge_setup.install(ROOT,source,*paths,progress=lambda msg:self.bridge_queue.put(('progress',msg)))
+                progress=lambda msg:self.bridge_queue.put(('progress',msg))
+                current=bridge_setup.installed_version(ROOT,paths[1])
+                self.bridge_queue.put(('version',current or 'unverified'))
+                if automatic:result=bridge_setup.reconcile(ROOT,source,paths,progress=progress)
+                else:result=bridge_setup.install(ROOT,source,*paths,progress=progress)
+                self.bridge_queue.put(('version',bridge_setup.installed_version(ROOT,paths[1]) or 'unverified'))
                 self.bridge_queue.put(('success',result))
+            except bridge_setup.GameRunning as exc:self.bridge_queue.put(('deferred',str(exc)))
             except Exception as exc:self.bridge_queue.put(('error',str(exc)))
         threading.Thread(target=work,daemon=True).start()
     def poll_bridge(self):
         while True:
             try:kind,msg=self.bridge_queue.get_nowait()
             except queue.Empty:return
+            if kind=='version':
+                self.bridge_installed.set('Installed bridge: '+msg)
+                continue
             self.bridge_install_status.set(msg)
-            if kind!='progress':
-                self.bridge_building=False
-                self.log('Bridge install: '+msg)
-    def update_check(self, automatic=False):
-        if self.updating or self.bridge_building:
-            return
-        cfg = ROOT / 'update_repo.txt'
-        initial = cfg.read_text().strip() if cfg.exists() else 'Yaffs/ror2-companion'
-        repo = initial if automatic else simpledialog.askstring('GitHub updates', 'Public GitHub repository (owner/repository):', initialvalue=initial, parent=self.root)
-        self.automatic_check=automatic
-        if not repo:
-            return
-        cfg.write_text(repo.strip(), encoding='utf-8')
-        self.updating = True
-        self.status.set('Checking GitHub for updates...')
-
+            if kind=='progress':continue
+            self.bridge_building=False
+            if self.last_bridge_result!=(kind,msg):
+                self.log('Bridge: '+msg);self.last_bridge_result=(kind,msg)
+            if kind=='deferred' and self.auto_bridge.get():
+                self.schedule_bridge_sync(15000)
+    @staticmethod
+    def read_update_repo():
+        try:return (ROOT/'update_repo.txt').read_text(encoding='utf-8').strip() or 'Yaffs/ror2-companion'
+        except OSError:return 'Yaffs/ror2-companion'
+    def change_update_repo(self):
+        if self.updating or self.bridge_building:return
+        repo=simpledialog.askstring('GitHub updates','Public GitHub repository (owner/repository):',initialvalue=self.repo_var.get(),parent=self.root)
+        if not repo:return
+        import re
+        repo=repo.strip()
+        if not re.fullmatch(r'[\w.-]+/[\w.-]+',repo):
+            self.status.set('Invalid repository — expected owner/repository');return
+        try:
+            tmp=ROOT/'update_repo.txt.tmp';tmp.write_text(repo,encoding='utf-8');os.replace(tmp,ROOT/'update_repo.txt')
+        except OSError as exc:
+            self.status.set('Unable to save repository: '+str(exc));return
+        self.repo_var.set(repo);self.available_update=None
+        self.show_release_notes('Repository changed. Check for updates.')
+        self.update_check()
+    def show_release_notes(self,text):
+        self.notes_box.configure(state='normal');self.notes_box.delete('1.0','end')
+        self.notes_box.insert('1.0',text);self.notes_box.configure(state='disabled')
+    def update_check(self,automatic=False):
+        if self.updating or self.bridge_building:return
+        repo=self.repo_var.get().strip()
+        self.available_update=None;self.updating=True
+        self.update_progress.set(0);self.status.set('Checking GitHub for updates…')
+        def work():
+            try:self.update_queue.put(('check',updater.check(repo)))
+            except Exception as exc:self.update_queue.put(('error',str(exc)))
+        threading.Thread(target=work,daemon=True).start()
+    def install_update(self):
+        if self.updating or self.bridge_building:return
+        if not self.available_update:
+            self.update_check();return
+        tag,asset=self.available_update
+        self.flush_settings()
+        self.updating=True;self.update_progress.set(0)
+        self.status.set('Downloading '+tag+'…')
         def work():
             try:
-                self.update_queue.put(('check', updater.check(repo.strip())))
-            except Exception as exc:
-                self.update_queue.put(('error', str(exc)))
-
-        threading.Thread(target=work, daemon=True).start()
-
+                dest=updater.install(tag,asset,ROOT,progress=lambda *values:self.update_queue.put(('progress',values)))
+                self.update_queue.put(('installed',dest))
+            except Exception as exc:self.update_queue.put(('error',str(exc)))
+        threading.Thread(target=work,daemon=True).start()
+    def poll_updates(self):
+        if self.closing:return
+        self.update_poll()
+        if not self.closing:self.root.after(150,self.poll_updates)
     def update_poll(self):
-        try:
-            kind, value = self.update_queue.get_nowait()
-        except queue.Empty:
-            return
-
-        self.updating = False
-        if kind == 'error':
-            self.status.set('Update check failed')
-            if not self.automatic_check: messagebox.showerror('Update', value, parent=self.root)
-        elif kind == 'check':
-            if value is None:
-                self.status.set('You are up to date')
-                if not self.automatic_check: messagebox.showinfo('Update', 'You are up to date.', parent=self.root)
-                return
-            tag, asset = value
-            if self.hidden:self.restore_window()
-            self.status.set(f'Update found: {tag}')
-            if not messagebox.askyesno('Update', f'Install {tag}? Your previous version will be retained.', parent=self.root):
-                return
-            self.updating = True
-            self.status.set(f'Downloading and installing {tag}...')
-
-            def work():
-                try:
-                    self.update_queue.put(('installed', updater.install(tag, asset, ROOT)))
-                except Exception as exc:
-                    self.update_queue.put(('error', str(exc)))
-
-            threading.Thread(target=work, daemon=True).start()
-        elif kind == 'installed':
-            if self.hidden:self.restore_window()
-            self.status.set('Update downloaded and verified')
-            if messagebox.askyesno('Update', 'Launch the updated application now? The current window will stay open until startup is confirmed.', parent=self.root):
-                self.updating=True
-                self.status.set('Starting updated application…')
-                def start_updated():
+        while True:
+            try:kind,value=self.update_queue.get_nowait()
+            except queue.Empty:return
+            if kind=='progress':
+                phase,done,total,speed=value
+                if total:self.update_progress.set(min(100,done/total*100))
+                if phase=='Downloading':
+                    self.status.set(f'{phase} • {done/1048576:.1f}/{total/1048576:.1f} MB • {speed/1048576:.1f} MB/s' if total else f'{phase} • {done/1048576:.1f} MB')
+                else:self.status.set(phase+'…')
+                continue
+            if kind=='installed':
+                self.update_progress.set(100);self.status.set('Verified download • restarting…')
+                def start_updated(path=value):
                     try:
-                        launcher.launch(value)
+                        launcher.launch(path)
                         self.update_queue.put(('launched',None))
-                    except Exception as exc:
-                        self.update_queue.put(('launch_error',str(exc)))
+                    except Exception as exc:self.update_queue.put(('launch_error',str(exc)))
                 threading.Thread(target=start_updated,daemon=True).start()
-        elif kind == 'launched':
-            self.root.after_idle(self.shutdown)
-        elif kind == 'launch_error':
-            self.status.set('Update launch failed — current version retained')
-            messagebox.showerror('Update launch',value+'\n\nYour current version is still running. Check for updates to retry.',parent=self.root)
+                continue
+            self.updating=False
+            if kind=='check':
+                if value is None:
+                    self.status.set('You are up to date')
+                    self.show_release_notes('No newer stable release is available.')
+                else:
+                    self.available_update=value
+                    tag,asset=value
+                    self.status.set('Available: '+tag+' — select Install update & restart')
+                    self.show_release_notes(tag+'\n\n'+(asset.get('release_notes') or 'No release notes provided.'))
+                    self.log('Update available: '+tag)
+            elif kind in ('error','launch_error'):
+                detail=('Update failed: ' if kind=='error' else 'New version failed to start — current version retained: ')+value
+                self.status.set(detail);self.log(detail)
+                try:
+                    with (ROOT/'update-error.log').open('a',encoding='utf-8') as f:f.write(time.strftime('%Y-%m-%d %H:%M:%S')+' '+detail+'\n')
+                except OSError:pass
+            elif kind=='launched':
+                self.root.after_idle(self.shutdown);return
 
 
 def main():

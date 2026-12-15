@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -112,6 +113,9 @@ def run_command(args, **kwargs):
 def options_timeout(args):
     return 300 if 'build' in args else 30
 
+class GameRunning(OSError):
+    pass
+
 def ensure_game_closed():
     if os.name!='nt':
         raise OSError('Bridge installation requires Windows.')
@@ -120,10 +124,44 @@ def ensure_game_closed():
     if result.returncode:
         raise OSError('Cannot verify that Risk of Rain 2 is closed.')
     if any(row and row[0].casefold() in ('risk of rain 2.exe','riskofrain2.exe') for row in csv.reader(io.StringIO(result.stdout))):
-        raise OSError('Close Risk of Rain 2 before updating the bridge.')
+        raise GameRunning('Risk of Rain 2 is running — bridge update deferred until it closes.')
 
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+def plugin_path(bep):
+    return Path(bep)/'plugins'/'YaffsCompanion'/DLL
+
+def receipt_path(root, bep):
+    key=hashlib.sha256(os.path.normcase(str(Path(bep).resolve())).encode('utf-8')).hexdigest()
+    return root/'bridge-receipts'/(key+'.json')
+
+def write_receipt(root, bep, dll):
+    path=receipt_path(root,bep)
+    path.parent.mkdir(parents=True,exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode='w',encoding='utf-8',dir=path.parent,delete=False) as f:
+        tmp=Path(f.name)
+        json.dump({'version':BRIDGE_VERSION,'sha256':digest(dll)},f)
+    try:os.replace(tmp,path)
+    finally:tmp.unlink(missing_ok=True)
+
+def installed_version(root, bep):
+    try:
+        data=json.loads(receipt_path(root,bep).read_text(encoding='utf-8'))
+        v=data['version']
+        if not isinstance(v,str) or not re.fullmatch(r'\d+\.\d+\.\d+',v):return None
+        if digest(plugin_path(bep))==data['sha256']:return v
+    except (OSError,ValueError,KeyError,TypeError):pass
+    return None
+
+def confirmed_preset(root):
+    # Auto-install never guesses a Steam folder or mod profile.
+    if not (root/'bridge-paths.json').is_file():return None
+    try:
+        data=json.loads((root/'bridge-paths.json').read_text(encoding='utf-8'))
+        if not isinstance(data,dict) or not all(isinstance(data.get(k),str) for k in ('game','bep')):return None
+        return validate(data['game'],data['bep'])
+    except (OSError,ValueError,TypeError):return None
 
 def replace_plugin(source, dest):
     dest.parent.mkdir(parents=True,exist_ok=True)
@@ -166,5 +204,20 @@ def install(root, source_dir, game, bep, progress=lambda text:None):
             raise OSError('Build completed without a bridge DLL. Previous plugin retained.')
         progress('Verifying and installing bridge…')
         ensure_game_closed()
-        replace_plugin(dll,bep/'plugins'/'YaffsCompanion'/DLL)
+        dest=plugin_path(bep)
+        # Keep the last DLL outside BepInEx's plugin discovery tree.
+        if dest.is_file():
+            backup=receipt_path(root,bep).with_suffix('.previous.dll')
+            replace_plugin(dest,backup)
+        replace_plugin(dll,dest)
+        try:write_receipt(root,bep,dest)
+        except OSError as exc:
+            return 'Bridge '+BRIDGE_VERSION+' installed, but version receipt could not be saved: '+str(exc)
     return 'Bridge '+BRIDGE_VERSION+' installed and verified. Launch the modded game.'
+
+def reconcile(root, source_dir, paths, progress=lambda text:None):
+    game,bep=validate(*paths)
+    current=installed_version(root,bep)
+    if current and tuple(map(int,current.split('.')))>=tuple(map(int,BRIDGE_VERSION.split('.'))):
+        return 'Bridge '+current+' already verified — no rebuild needed.'
+    return install(root,source_dir,game,bep,progress)
