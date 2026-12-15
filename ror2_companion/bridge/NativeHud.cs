@@ -103,7 +103,7 @@ public sealed class NativeHud {
                 known = true;
             }
         } catch (Exception e) { known = false; RuleError = e.Message; }
-        RulesJson = ",\"phase\":"+Q(phase)+",\"difficulty\":"+Q(difficulty)+",\"rules_known\":"+(known?"true":"false")+",\"expansions\":"+Names(expansions)+",\"artifacts\":"+Names(artifacts)+",\"bridge_version\":\"0.2.12\"";
+        RulesJson = ",\"phase\":"+Q(phase)+",\"difficulty\":"+Q(difficulty)+",\"rules_known\":"+(known?"true":"false")+",\"expansions\":"+Names(expansions)+",\"artifacts\":"+Names(artifacts)+",\"bridge_version\":\"0.2.14\"";
         rulesKnown = known;
     }
     bool rulesKnown;
@@ -230,7 +230,7 @@ public sealed class NativeHud {
         if(showExpansions) {
             if(!rulesKnown)tags.Add("DLC unknown");
             else if(expansions.Count==0)tags.Add("No DLC");
-            else tags.AddRange(expansions.Select(x=>x=="Survivors of the Void"?"SotV":x=="Seekers of the Storm"?"SotS":x=="Alloyed Collective"||x=="Alloy Collective"?"AC":x));
+            else tags.AddRange(expansions.Select(x=>x=="Survivors of the Void"?"SotV":x=="Seekers of the Storm"?"SotS":x=="Alloyed Collective"||x=="Alloy Collective"?"AC":x=="Hallowed Concepts"?"HC":x));
         }
         if(showArtifacts) {
             if(!rulesKnown)tags.Add("Artifacts unknown");

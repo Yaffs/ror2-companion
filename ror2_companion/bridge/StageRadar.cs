@@ -30,6 +30,11 @@ public sealed class StageRadar {
     int runId=-1, stageId=-1, stageNumber=-1;
     float nextScan, nextSettings;
     Camera camera;
+    Type[] interactionTypes;
+    int scanWarnings;
+    public int ScanWarnings {get{return scanWarnings;}}
+    public string CameraName {get{return camera?camera.name:"none";}}
+    public string SceneName {get;private set;}="";
     CharacterBody body;
     GUIStyle textStyle, fallbackStyle;
     MethodInfo iconMethod;
@@ -74,37 +79,71 @@ public sealed class StageRadar {
     }
     static string Classify(string value){
         string n=(value??"").ToLowerInvariant();
-        if(n.Contains("newt")||n.Contains("altar")||n.Contains("statue"))return "Newt";
+        if(n.Contains("newt")||n.Contains("statue")||n.Contains("altar")&&!n.Contains("gold"))return "Newt";
         if(n.Contains("teleporter"))return "Teleporter";
         if(n.Contains("portal"))return "Portal";
-        if(n.Contains("shrine"))return "Shrine";
+        if(n.Contains("shrine")||n.Contains("wake")||n.Contains("ritual")||n.Contains("halcyon")||n.Contains("beacon")||n.Contains("gold altar"))return "Shrine";
+        if(n.Contains("accessnode")||n.Contains("access node")||n.Contains("distributor")||n.Contains("refiner")||n.Contains("dronecombiner")||n.Contains("drone combiner")||n.Contains("droneupgrade")||n.Contains("drone upgrade"))return "Shop";
         if(n.Contains("scrap")||n.Contains("cauldron"))return "Scrapper";
         if(n.Contains("duplicator")||n.Contains("printer"))return "Printer";
         if(n.Contains("drone")||n.Contains("turret"))return "Drone";
         if(n.Contains("multishop")||n.Contains("shopterminal")||n.Contains("shop terminal")||n.Contains("vendor")||n.Contains("seers")||n.Contains("seer station"))return "Shop";
         if(n.Contains("equipmentbarrel")||n.Contains("equipment barrel"))return "Chest";
-        if(n.Contains("chest")||n.Contains("lockbox")||n.Contains("void cradle")||n.Contains("voidcradle")||n.Contains("lunarpod")||n.Contains("lunar pod"))return "Chest";
+        if(n.Contains("potential")||n.Contains("hallowed chest")||n.Contains("geode")||n.Contains("cache")||n.Contains("chest")||n.Contains("lockbox")||n.Contains("void cradle")||n.Contains("voidcradle")||n.Contains("lunarpod")||n.Contains("lunar pod"))return "Chest";
         if(n.Contains("barrel"))return "Barrel";
         return "Other";
     }
+    const BindingFlags Members=BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic;
+    static object Read(object obj,params string[] names){
+        if(obj==null)return null;
+        foreach(string name in names)try{
+            for(Type t=obj.GetType();t!=null;t=t.BaseType){
+                var p=t.GetProperty(name,Members|BindingFlags.DeclaredOnly);
+                if(p!=null&&p.GetIndexParameters().Length==0){var v=p.GetValue(obj,null);if(v!=null)return v;}
+                var f=t.GetField(name,Members|BindingFlags.DeclaredOnly);
+                if(f!=null){var v=f.GetValue(obj);if(v!=null)return v;}
+            }
+        }catch{}
+        return null;
+    }
     static bool Usable(Component c){
         if(!c||!c.gameObject.activeInHierarchy)return false;
+        if(c is Behaviour behaviour&&!behaviour.isActiveAndEnabled)return false;
         if(c is PurchaseInteraction p)return p.available;
-        if(c is BarrelInteraction barrel)return !barrel.Networkopened;
-        if(c is GenericInteraction g)return Convert.ToInt32(g.interactability)!=0;
-        if(c is SceneExitController){
-            var g2=c.GetComponent<GenericInteraction>();
-            if(g2)return Convert.ToInt32(g2.interactability)!=0;
-        }
+        var available=Read(c,"Networkavailable","available");
+        if(available is bool av&&!av)return false;
+        var opened=Read(c,"Networkopened","opened","hasBeenOpened","consumed");
+        if(opened is bool op&&op)return false;
+        var interactability=Read(c,"interactability");
+        if(interactability!=null&&interactability.ToString()=="Disabled")return false;
         return true;
     }
     static string Name(Component c,string fallback){
-        var provider=c.GetComponent<IDisplayNameProvider>();
-        if(provider!=null){
-            string name=provider.GetDisplayName();
-            if(!string.IsNullOrWhiteSpace(name))return name;
-        }
+        try{
+            var provider=c.GetComponent<IDisplayNameProvider>();
+            if(provider!=null){
+                string name=provider.GetDisplayName();
+                if(!string.IsNullOrWhiteSpace(name)&&!name.StartsWith("UNIDENTIFIED"))return name;
+            }
+            var token=Read(c,"displayNameToken","nameToken","NetworkdisplayNameToken") as string;
+            if(!string.IsNullOrEmpty(token))return Language.GetString(token);
+        }catch{}
         return fallback;
+    }
+    static string HumanName(Component c){
+        return System.Text.RegularExpressions.Regex.Replace(c.gameObject.name.Replace("(Clone)","").Replace("_"," "),"([a-z])([A-Z])","$1 $2").Trim();
+    }
+    Type[] Discover(){
+        var types=new List<Type>();
+        var assembly=typeof(Run).Assembly;
+        Type contract=assembly.GetType("RoR2.IInteractable");
+        Type[] all;
+        try{all=assembly.GetTypes();}catch(ReflectionTypeLoadException e){all=e.Types.Where(t=>t!=null).ToArray();}
+        foreach(var t in all){
+            if(t.IsAbstract||t.ContainsGenericParameters||!typeof(Component).IsAssignableFrom(t))continue;
+            if(t==typeof(PurchaseInteraction)||(contract!=null&&contract.IsAssignableFrom(t))||t.Name=="GenericInteraction"||t.Name=="SceneExitController"||t.Name=="TeleporterInteraction"||t.Name=="BarrelInteraction")types.Add(t);
+        }
+        return types.OrderBy(t=>t==typeof(PurchaseInteraction)?0:t.Name=="TeleporterInteraction"?1:t.Name=="SceneExitController"?2:3).ToArray();
     }
     Sprite Icon(Component c){
         int id=c.gameObject.GetInstanceID();
@@ -119,6 +158,13 @@ public sealed class StageRadar {
             }
             if(iconMethod!=null)sprite=iconMethod.Invoke(null,new object[]{c.gameObject}) as Sprite;
         }catch{sprite=null;}
+        if(!sprite)try{
+            foreach(var c2 in c.GetComponentsInChildren<Component>(true)){
+                if(!c2||c2.GetType().Name.IndexOf("Ping",StringComparison.OrdinalIgnoreCase)<0)continue;
+                sprite=Read(c2,"pingIcon","icon","iconSprite","sprite") as Sprite;
+                if(sprite)break;
+            }
+        }catch{}
         icons[id]=sprite;
         return sprite;
     }
@@ -128,63 +174,71 @@ public sealed class StageRadar {
         targets.Add(new Target{Source=source,Category=category,Label=label,Icon=Icon(source)});
     }
     void Scan(){
-        targets.Clear();seen.Clear();
-        foreach(var p in UnityEngine.Object.FindObjectsOfType<PurchaseInteraction>()){
-            if(!p||!p.available)continue;
-            string label=Name(p,"Interactable");
-            Add(p,Classify(p.gameObject.name+" "+label),label);
-        }
-        foreach(var barrel in UnityEngine.Object.FindObjectsOfType<BarrelInteraction>()){
-            if(!barrel||barrel.Networkopened)continue;
-            Add(barrel,"Barrel",Name(barrel,"Money barrel"));
-        }
-        var teleporter=TeleporterInteraction.instance;
-        if(teleporter)Add(teleporter,"Teleporter",Name(teleporter,"Teleporter"));
-        foreach(var portal in UnityEngine.Object.FindObjectsOfType<SceneExitController>()){
-            if(!portal||portal.GetComponent<TeleporterInteraction>())continue;
-            Add(portal,"Portal",Name(portal,"Portal"));
-        }
-        foreach(var g in UnityEngine.Object.FindObjectsOfType<GenericInteraction>()){
-            if(!g||!Usable(g)||g.GetComponentInParent<PurchaseInteraction>()||g.GetComponentInParent<BarrelInteraction>()||g.GetComponentInParent<TeleporterInteraction>()||g.GetComponentInParent<SceneExitController>())continue;
-            if(g.GetComponentInParent<CharacterBody>())continue;
-            string label=Name(g,"Interactable");
-            Add(g,Classify(g.gameObject.name+" "+label),label);
+        targets.Clear();seen.Clear();scanWarnings=0;
+        if(interactionTypes==null)interactionTypes=Discover();
+        foreach(var type in interactionTypes){
+            UnityEngine.Object[] found;
+            try{found=UnityEngine.Object.FindObjectsOfType(type);}catch{scanWarnings++;continue;}
+            foreach(var obj in found){
+                try{
+                    var c=obj as Component;
+                    if(!c||!Usable(c)||c.GetComponentInParent<CharacterBody>())continue;
+                    string typeName=type.Name;
+                    // Ignore loose item drops and command cubes; the item advisor handles them.
+                    if(typeName=="GenericPickupController"||typeName=="PickupPickerController"||typeName=="VehicleSeat")continue;
+                    if(!(c is PurchaseInteraction)&&c.GetComponentInParent<PurchaseInteraction>())continue;
+                    string name=Name(c,HumanName(c));
+                    if(string.IsNullOrEmpty(name))name="Interactable";
+                    string category=typeName=="TeleporterInteraction"?"Teleporter":typeName=="SceneExitController"?"Portal":typeName=="BarrelInteraction"?"Barrel":Classify(c.gameObject.name+" "+name+" "+typeName);
+                    Add(c,category,name);
+                }catch{scanWarnings++;}
+            }
         }
         Summary=string.Join(", ",targets.GroupBy(t=>t.Category).OrderBy(g=>g.Key).Select(g=>g.Key+" "+g.Count()));
         ScanCount++;
-        // Drop icon cache entries for destroyed or no longer scanned objects.
         foreach(int id in icons.Keys.Where(id=>!seen.Contains(id)).ToArray())icons.Remove(id);
     }
     Camera LocalCamera(){
         var user=LocalUserManager.GetFirstLocalUser();
-        if(user==null)return null;
-        foreach(var rig in CameraRigController.readOnlyInstancesList)
-            if(rig && object.Equals(rig.localUserViewer,user) && rig.sceneCam)return rig.sceneCam;
-        return Camera.main;
+        try{
+            foreach(var rig in UnityEngine.Object.FindObjectsOfType<CameraRigController>()){
+                if(!rig)continue;
+                var viewer=Read(rig,"localUserViewer");
+                if(viewer!=null&&!object.Equals(viewer,user))continue;
+                var cam=Read(rig,"sceneCam","sceneCamera");
+                if(cam is Camera direct&&direct.isActiveAndEnabled)return direct;
+                if(cam is GameObject go){var cc=go.GetComponent<Camera>();if(cc&&cc.isActiveAndEnabled)return cc;}
+            }
+        }catch{}
+        var main=Camera.main;if(main&&main.isActiveAndEnabled&&main.targetTexture==null)return main;
+        return Camera.allCameras.Where(c=>c&&c.isActiveAndEnabled&&c.targetTexture==null&&c.cullingMask!=0&&c.pixelWidth>100&&c.pixelHeight>100&&c.name.IndexOf("UI",StringComparison.OrdinalIgnoreCase)<0)
+            .OrderByDescending(c=>c.name.IndexOf("Scene",StringComparison.OrdinalIgnoreCase)>=0).ThenByDescending(c=>c.pixelWidth*c.pixelHeight).FirstOrDefault();
     }
     public void Tick(){
         ReadSettings();
         var run=Run.instance;
         var stage=Stage.instance;
         int r=run?run.GetInstanceID():-1,s=stage?stage.GetInstanceID():-1,n=run?run.stageClearCount:-1;
-        if(r!=runId||s!=stageId||n!=stageNumber){
+        string scene=UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;
+        if(r!=runId||s!=stageId||n!=stageNumber||scene!=SceneName){
+            SceneName=scene;
             Clear();runId=r;stageId=s;stageNumber=n;ScanCount=0;nextScan=0;
         }
-        if(!run||!stage){Clear();Status="Waiting for stage";return;}
-        if(!enabled||hidden){Clear();Status=enabled?"Hidden by F6":"Disabled in settings";return;}
+        if(!run){Clear();Status="Waiting for stage";return;}
+        if(!enabled||hidden){Clear();nextScan=0;Status=enabled?"Hidden by F6":"Disabled in settings";return;}
         var user=LocalUserManager.GetFirstLocalUser();
         var master=user==null?null:user.cachedMaster;
         body=master?master.GetBody():null;
-        if(!body){Clear();Status="Waiting for player";return;}
+        if(!body){Clear();nextScan=0;Status="Waiting for player";return;}
         if(Time.unscaledTime>=nextScan){
-            nextScan=Time.unscaledTime+1.5f;
+            nextScan=Time.unscaledTime+2f;
             Scan();Error="";
         }
-        if(!camera||!camera.isActiveAndEnabled)camera=LocalCamera();
+        if(!camera||!camera.isActiveAndEnabled||camera.targetTexture!=null)camera=LocalCamera();
         Status=camera?"Scanning stage "+(n+1):"Waiting for game camera";
         if(!string.IsNullOrEmpty(Error))Status="Radar retry pending";
     }
-    public void Fail(Exception e){Error=e.Message;Status="Radar error";Clear();nextScan=Time.unscaledTime+2f;}
+    public void Fail(Exception e){Error=e.Message;Status="Radar error";Displayed=0;nextScan=Time.unscaledTime+2f;}
     static Color Tint(string c){
         switch(c){
             case "Chest":return new Color(1f,.83f,.38f);
@@ -217,9 +271,19 @@ public sealed class StageRadar {
             return true;
         }catch{return false;}
     }
+    void DrawStatus(){
+        string message="RADAR  •  "+(!enabled?"Disabled":hidden?"Hidden":!string.IsNullOrEmpty(Error)?"Error — check diagnostics":!body?"Waiting for player":!camera?"Waiting for camera":Count+" found / "+Displayed+" shown")+"  •  F6";
+        GUI.color=Color.white;
+        float w=Mathf.Min(Screen.width-16,textStyle.CalcSize(new GUIContent(message)).x+24);
+        if(w<=0)return;
+        var rect=new Rect((Screen.width-w)*.5f,8,w,25);
+        GUI.DrawTexture(rect,Texture2D.whiteTexture,ScaleMode.StretchToFill,true,0,new Color(.035f,.06f,.09f,.9f),0,8);
+        textStyle.normal.textColor=new Color(.48f,.8f,1f);
+        GUI.Label(rect,message,textStyle);
+    }
     public void Draw(){
-        if(!enabled||hidden||!body||!camera){Displayed=0;return;}
         if(Event.current==null||Event.current.type!=EventType.Repaint)return;
+        if(!Run.instance){Displayed=0;return;}
         var oldMatrix=GUI.matrix;var oldColor=GUI.color;var oldDepth=GUI.depth;
         try{
             GUI.matrix=Matrix4x4.identity;GUI.depth=-9000;
@@ -227,23 +291,35 @@ public sealed class StageRadar {
                 textStyle=new GUIStyle(GUI.skin.label){alignment=TextAnchor.MiddleCenter,fontSize=12,fontStyle=FontStyle.Bold};
                 fallbackStyle=new GUIStyle(textStyle){fontSize=16};
             }
+            DrawStatus();
+            if(!enabled||hidden||!body||!camera){Displayed=0;return;}
             visibleTargets.Clear();
             Vector3 origin=body.transform.position;
             foreach(var t in targets){
-                if(!Usable(t.Source))continue;
+                if(!t.Source||!t.Source.gameObject.activeInHierarchy)continue;
+                if(t.Source is PurchaseInteraction purchase&&!purchase.available)continue;
                 Vector3 pos=t.Source.transform.position+Vector3.up*1.5f;
                 float d=(pos-origin).sqrMagnitude;
                 if(range>0&&d>range*range)continue;
                 Vector3 p=camera.WorldToScreenPoint(pos);
-                if(p.z<=0||p.x<20||p.x>Screen.width-20||p.y<20||p.y>Screen.height-20)continue;
+                if(p.z<=0||p.x<24||p.x>Screen.width-24||p.y<70||p.y>Screen.height-24){
+                    Vector2 delta=new Vector2(p.x-Screen.width*.5f,p.y-Screen.height*.5f);
+                    if(p.z<=0)delta=-delta;
+                    if(delta.sqrMagnitude<1)delta=Vector2.down;
+                    float f=Mathf.Min((Screen.width*.5f-38)/Mathf.Max(1,Mathf.Abs(delta.x)),(Screen.height*.5f-76)/Mathf.Max(1,Mathf.Abs(delta.y)));
+                    p.x=Screen.width*.5f+delta.x*f;p.y=Screen.height*.5f+delta.y*f;p.z=-1;
+                }
                 visibleTargets.Add(new Visible{Target=t,ScreenPoint=p,Distance=d});
             }
             visibleTargets.Sort((a,b)=>a.Distance.CompareTo(b.Distance));
             occupied.Clear();Displayed=0;
+            int edgeCount=0;
             foreach(var v in visibleTargets){
+                bool edge=v.ScreenPoint.z<0;
+                if(edge&&edgeCount>=8)continue;
                 if(Displayed>=maxMarkers)break;
                 float x=v.ScreenPoint.x,y=Screen.height-v.ScreenPoint.y;
-                float size=28f;
+                float size=32f;
                 var marker=new Rect(x-size/2,y-size/2,size,size);
                 // Prefer the closest marker if several objects project onto the same pixels.
                 bool overlaps=false;
@@ -259,6 +335,7 @@ public sealed class StageRadar {
                     GUI.Label(marker,Glyph(v.Target.Category),fallbackStyle);
                 }
                 string label=labels?v.Target.Label:"";
+                if(edge)label="› "+label;
                 if(distances)label+=(label.Length>0?"  ":"")+Mathf.RoundToInt(Mathf.Sqrt(v.Distance))+"m";
                 if(label.Length>0){
                     textStyle.normal.textColor=tint;
@@ -267,7 +344,7 @@ public sealed class StageRadar {
                     GUI.DrawTexture(box,Texture2D.whiteTexture,ScaleMode.StretchToFill,true,0,new Color(.025f,.045f,.07f,.83f),0,5);
                     GUI.Label(box,label,textStyle);
                 }
-                Displayed++;
+                Displayed++;if(edge)edgeCount++;
             }
         }finally{GUI.matrix=oldMatrix;GUI.color=oldColor;GUI.depth=oldDepth;}
     }
