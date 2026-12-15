@@ -29,13 +29,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Tests failed' }
           python -m compileall -q .
           if ($LASTEXITCODE -ne 0) { throw 'Compile failed' }
-          python -m pip install pyinstaller==6.16.0
+          python -m pip install pyinstaller==6.16.0 -r requirements.txt
           if ($LASTEXITCODE -ne 0) { throw 'Dependency install failed' }
           $icon = @()
           if (Test-Path RoR2Companion.ico) {
             $icon = @('--icon=RoR2Companion.ico','--add-data=RoR2Companion.ico;.')
           }
-          python -m PyInstaller @icon --noconfirm --onefile --windowed --name RoR2Companion app.py
+          python -m PyInstaller @icon --noconfirm --onefile --windowed --hidden-import=pystray._win32 --name RoR2Companion app.py
           if ($LASTEXITCODE -ne 0) { throw 'EXE build failed' }
           Copy-Item dist/RoR2Companion.exe RoR2Companion.exe
       - name: Smoke test frozen application startup
