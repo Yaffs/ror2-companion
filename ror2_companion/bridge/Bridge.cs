@@ -7,23 +7,25 @@ using BepInEx;
 using RoR2;
 using UnityEngine;
 
-[BepInPlugin("com.yaffs.ror2companion", "RoR2 Companion Bridge", "0.2.11")]
+[BepInPlugin("com.yaffs.ror2companion", "RoR2 Companion Bridge", "0.2.12")]
 public class Bridge : BaseUnityPlugin {
     NativeHud hud;
+    StageRadar radar;
     GameObject hudObject;
     float next, nextPickup;
     string pickupError = "";
     string path;
     string dataError = "", ruleError = "", inputError = "", rendererError = "";
     bool inputFailed;
-    string RulesFallback() { return ",\"phase\":\"unknown\",\"difficulty\":\"Unknown\",\"rules_known\":false,\"expansions\":[],\"artifacts\":[],\"bridge_version\":\"0.2.11\""; }
+    string RulesFallback() { return ",\"phase\":\"unknown\",\"difficulty\":\"Unknown\",\"rules_known\":false,\"expansions\":[],\"artifacts\":[],\"bridge_version\":\"0.2.12\""; }
     string HudJson() {
-        return ",\"hud_status\":"+Q(hud.Status)+",\"hud_error\":"+Q(rendererError)+",\"data_error\":"+Q(dataError)+",\"rule_error\":"+Q(ruleError)+",\"input_error\":"+Q(inputError)+",\"hud_frames\":"+hud.Frames+",\"choice_status\":"+Q(hud.Choice.Kind)+",\"choice_rarity\":"+Q(hud.Choice.Rarity)+",\"choice_count\":"+hud.Choice.Options.Count+",\"choice_error\":"+Q(pickupError)+",\"choice_detail\":"+Q(hud.Choice.Detail)+",\"layout_status\":"+Q(hud.LayoutStatus)+",\"layout_error\":"+Q(hud.LayoutError);
+        return ",\"hud_status\":"+Q(hud.Status)+",\"hud_error\":"+Q(rendererError)+",\"data_error\":"+Q(dataError)+",\"rule_error\":"+Q(ruleError)+",\"input_error\":"+Q(inputError)+",\"hud_frames\":"+hud.Frames+",\"choice_status\":"+Q(hud.Choice.Kind)+",\"choice_rarity\":"+Q(hud.Choice.Rarity)+",\"choice_count\":"+hud.Choice.Options.Count+",\"choice_error\":"+Q(pickupError)+",\"choice_detail\":"+Q(hud.Choice.Detail)+",\"layout_status\":"+Q(hud.LayoutStatus)+",\"layout_error\":"+Q(hud.LayoutError)+",\"radar_status\":"+Q(radar.Status)+",\"radar_count\":"+radar.Count+",\"radar_displayed\":"+radar.Displayed+",\"radar_scans\":"+radar.ScanCount+",\"radar_summary\":"+Q(radar.Summary)+",\"radar_error\":"+Q(radar.Error);
     }
     void Awake() {
         path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Yaffs", "RoR2Companion", "run.json");
         Directory.CreateDirectory(Path.GetDirectoryName(path));
         hud = new NativeHud(Path.GetDirectoryName(path));
+        radar = new StageRadar(Path.GetDirectoryName(path));
         // A minimal heartbeat does not depend on the rulebook, inventory or renderer.
         try { Publish("{\"active\":false"+RulesFallback()+HudJson()+"}"); }
         catch(Exception e) { Logger.LogError("Initial heartbeat: "+e); }
@@ -33,19 +35,20 @@ public class Bridge : BaseUnityPlugin {
             var renderer = hudObject.AddComponent<CompanionHudRenderer>();
             renderer.DrawFrame = Render;
         } catch(Exception e) { rendererError=e.Message; Logger.LogError("HUD initialization: "+e); }
-        Logger.LogInfo("RoR2 Companion Bridge 0.2.11 initialized");
+        Logger.LogInfo("RoR2 Companion Bridge 0.2.12 initialized");
     }
     static string Q(string s) {
         var b = new StringBuilder("\"");
         foreach(char c in s ?? "") { if(c=='"' || c=='\\') b.Append('\\').Append(c); else if(c<32) b.Append("\\u").Append(((int)c).ToString("x4")); else b.Append(c); }
         return b.Append('"').ToString();
     }
-    void Hotkey() { if (Input.GetKeyDown(KeyCode.F8)) hud.Toggle(); hud.LayoutHotkey(); }
+    void Hotkey() { if (Input.GetKeyDown(KeyCode.F8)) hud.Toggle(); hud.LayoutHotkey(); if(Input.GetKeyDown(KeyCode.F6))radar.Toggle(); }
     void Update() {
         if (!inputFailed) {
             try { Hotkey(); }
             catch(Exception e) { inputFailed=true; inputError=e.Message; Logger.LogWarning("HUD hotkey unavailable: "+e); }
         }
+        try { radar.Tick(); } catch(Exception e) { radar.Fail(e); }
         if(Time.unscaledTime >= nextPickup) {
             nextPickup=Time.unscaledTime+.4f;
             try { ScanPickup(); pickupError=""; }
@@ -101,6 +104,7 @@ public class Bridge : BaseUnityPlugin {
         return "{\"active\":true,\"survivor\":"+Q(Language.GetString(cb.baseNameToken))+",\"stage\":"+(Run.instance.stageClearCount+1)+",\"inventory\":{"+string.Join(",",items)+"}";
     }
     void Render() {
+        try { radar.Draw(); } catch(Exception e) { radar.Fail(e); }
         try { if(hud.Draw()) rendererError=""; }
         catch(Exception e) { if(rendererError!=e.Message) Logger.LogError("HUD rendering: "+e); rendererError=e.Message; }
     }

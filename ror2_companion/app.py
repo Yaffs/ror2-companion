@@ -183,6 +183,11 @@ class App:
         self.side=tk.StringVar(value='Right');self.opacity=tk.DoubleVar(value=.85);self.scale=tk.DoubleVar(value=1);self.picks=tk.StringVar(value='2')
         self.mode=tk.StringVar(value='Auto');self.show_expansions=tk.BooleanVar(value=True);self.show_artifacts=tk.BooleanVar(value=True);self.hide_idle=tk.BooleanVar(value=False)
         self.choice_status=tk.StringVar(value='Item choice: not detected');self.last_choice=None
+        self.radar_enabled=tk.BooleanVar(value=True);self.radar_labels=tk.BooleanVar(value=True);self.radar_distances=tk.BooleanVar(value=True)
+        self.radar_range=tk.StringVar(value='All');self.radar_limit=tk.StringVar(value='36')
+        self.radar_filters={c:tk.BooleanVar(value=True) for c in ('Chest','Shrine','Newt','Printer','Scrapper','Drone','Shop','Barrel','Teleporter','Portal','Other')}
+        self.radar_status=tk.StringVar(value='Stage radar: waiting for game')
+        self.last_radar_stage=None
         self.load()
         self.previous={};self.stamp=None;self.packets=0;self.connected=False;self.saved_at=None
         self.values={k:tk.StringVar(value='Not detected') for k in FIELDS}
@@ -232,6 +237,15 @@ class App:
         for title,var,lo,hi in [('Opacity',self.opacity,.35,1),('Scale',self.scale,.75,1.5)]:
             SmoothSlider(left,title,var,lo,hi).pack(fill='x',pady=4)
         self.label(left,'Recommendations per rarity');Choices(left,self.picks,['1','2','3','4']).pack(fill='x')
+        self.label(left,'Stage radar',17,FG)
+        Toggle(left,'Highlight stage interactables (F6)',self.radar_enabled).pack(fill='x',pady=3)
+        Toggle(left,'Show names',self.radar_labels).pack(fill='x',pady=3)
+        Toggle(left,'Show distances',self.radar_distances).pack(fill='x',pady=3)
+        self.label(left,'Marker range (m)');Choices(left,self.radar_range,['100','200','All']).pack(fill='x')
+        self.label(left,'Maximum visible markers');Choices(left,self.radar_limit,['18','36','60']).pack(fill='x')
+        self.label(left,'Interactable categories')
+        for c,var in self.radar_filters.items():
+            Toggle(left,c,var).pack(fill='x',pady=1)
         self.button(left,'Save HUD settings',self.save).pack(fill='x',pady=(12,6))
         self.button(left,'Reset in-game layout',self.reset_layout).pack(fill='x',pady=(0,6))
         tk.Label(left,text='In game: F7 edit • arrows move • PgUp/PgDn resize',bg=PANEL,fg=MUTED,wraplength=300,justify='left').pack(anchor='w',pady=4)
@@ -244,6 +258,7 @@ class App:
             lbl=tk.Label(row,textvariable=self.values[k],bg=PANEL,fg=FG,wraplength=290,justify='left',font=('Segoe UI',11))
             lbl.pack(anchor='w');self.field_labels[k]=lbl
         tk.Label(right,textvariable=self.choice_status,bg=PANEL,fg=ACCENT,wraplength=300,justify='left').pack(anchor='w',pady=6)
+        tk.Label(right,textvariable=self.radar_status,bg=PANEL,fg=ACCENT,wraplength=300,justify='left').pack(anchor='w',pady=6)
         self.hud_status=tk.StringVar(value='HUD: not verified')
         tk.Label(right,textvariable=self.hud_status,bg=PANEL,fg=MUTED,wraplength=300,justify='left').pack(anchor='w',pady=6)
         self.button(right,'Install / update game bridge',self.install_bridge).pack(fill='x',pady=(12,6))
@@ -257,7 +272,7 @@ class App:
         self.button(hist.body,'Clear activity',lambda:self.history.delete(0,'end')).pack(anchor='e')
         footer=tk.Frame(root,bg=BG);footer.pack(fill='x',padx=22,pady=8)
         tk.Label(footer,textvariable=self.status,bg=BG,fg=MUTED).pack(side='left')
-        tk.Label(footer,text='F8  •  Toggle in-game HUD',bg=BG,fg=MUTED).pack(side='right')
+        tk.Label(footer,text='F6  •  Stage radar    F8  •  HUD',bg=BG,fg=MUTED).pack(side='right')
         self.canvas=canvas;self.cards=(a,b,hist);self.nav_target='Overview'
         self.poll()
         if '--smoke-test' not in sys.argv:
@@ -330,14 +345,23 @@ class App:
                 self.choice_status.set('Item choice: '+description)
                 if choice!=self.last_choice and kind:
                     self.log('Item choice: '+description);self.last_choice=choice
+                radar=raw.get('radar_status')
+                if radar:
+                    self.radar_status.set(f"Stage radar: {radar}\n{raw.get('radar_count',0)} found • {raw.get('radar_displayed',0)} visible\n{raw.get('radar_summary','')}")
+                    radar_stage=(raw.get('stage'),radar.startswith('Scanning'))
+                    if radar_stage!=self.last_radar_stage and radar_stage[1]:
+                        self.log(f"Stage radar: stage {raw.get('stage','?')} scan • {raw.get('radar_count',0)} found")
+                    self.last_radar_stage=radar_stage
+                else:self.radar_status.set('Stage radar: bridge update required')
                 details=[]
                 for key,label in [('hud_error','HUD'),('data_error','Run data'),('rule_error','Rules'),('input_error','Hotkey'),('choice_error','Pickup observer')]:
                     if raw.get(key): details.append(label+': '+str(raw[key]))
                 if raw.get('layout_status'): details.append('Layout: '+str(raw['layout_status']))
+                if raw.get('radar_error'): details.append('Radar error: '+str(raw['radar_error']))
                 if raw.get('layout_error'): details.append('Layout error: '+str(raw['layout_error']))
                 if raw.get('choice_detail'): details.append('Picker: '+str(raw['choice_detail']))
                 if raw.get('hud_frames') is not None: details.insert(0,'Draw frames: '+str(raw['hud_frames']))
-                if bridge!='0.2.11': details.insert(0,'Install the v0.2.11 bridge with the game closed.')
+                if bridge!='0.2.12': details.insert(0,'Install the v0.2.12 bridge with the game closed.')
                 if details: self.hud_status.set(self.hud_status.get()+'\n'+'\n'.join(details))
                 self.indicator.set_colors(bg='#164238',fg=ACCENT)
             self.heartbeat.set(f'Last packet {age:.1f}s ago  •  {self.packets} reads')
@@ -345,6 +369,7 @@ class App:
             if self.connected:self.log('Connection interrupted: '+str(exc))
             self.connected=False
             self.link.set('Waiting / stale bridge')
+            self.radar_status.set('Stage radar: no fresh game data');self.last_radar_stage=None
             self.hud_status.set('HUD: no fresh game data')
             self.choice_status.set('Item choice: no fresh game data');self.last_choice=None
             self.indicator.set_colors(bg='#443229',fg='#ffc78a')
@@ -356,6 +381,10 @@ class App:
     def load(self):
         try:
             d=dict(line.split('=',1) for line in (ROOT/'hud.cfg').read_text().splitlines() if '=' in line)
+            self.radar_enabled.set(d.get('radar_enabled','1')=='1');self.radar_labels.set(d.get('radar_labels','1')=='1');self.radar_distances.set(d.get('radar_distances','1')=='1')
+            self.radar_range.set(d.get('radar_range') if d.get('radar_range') in ('100','200') else 'All')
+            self.radar_limit.set(d.get('radar_limit') if d.get('radar_limit') in ('18','36','60') else '36')
+            for c,var in self.radar_filters.items():var.set(d.get('radar_cat_'+c,'1')=='1')
             self.enabled.set(d.get('enabled','1')=='1');self.rules.set(d.get('rules','1')=='1')
             self.mode.set(d.get('mode','Auto') if d.get('mode','Auto') in ('Auto','Compact','Full') else 'Auto')
             self.show_expansions.set(d.get('expansions','1')=='1');self.show_artifacts.set(d.get('artifacts','1')=='1');self.hide_idle.set(d.get('hide_idle','0')=='1')
@@ -365,7 +394,7 @@ class App:
     def save(self):
         try:
             tmp=ROOT/'hud.cfg.tmp'
-            tmp.write_text('\n'.join([f'enabled={int(self.enabled.get())}',f'rules={int(self.rules.get())}',f'right={int(self.side.get()=="Right")}',f'opacity={self.opacity.get()}',f'scale={self.scale.get()}',f'picks={self.picks.get()}',f'mode={self.mode.get()}',f'expansions={int(self.show_expansions.get())}',f'artifacts={int(self.show_artifacts.get())}',f'hide_idle={int(self.hide_idle.get())}']),encoding='ascii')
+            tmp.write_text('\n'.join([f'enabled={int(self.enabled.get())}',f'rules={int(self.rules.get())}',f'right={int(self.side.get()=="Right")}',f'opacity={self.opacity.get()}',f'scale={self.scale.get()}',f'picks={self.picks.get()}',f'mode={self.mode.get()}',f'expansions={int(self.show_expansions.get())}',f'artifacts={int(self.show_artifacts.get())}',f'hide_idle={int(self.hide_idle.get())}',f'radar_enabled={int(self.radar_enabled.get())}',f'radar_labels={int(self.radar_labels.get())}',f'radar_distances={int(self.radar_distances.get())}',f'radar_range={0 if self.radar_range.get()=="All" else self.radar_range.get()}',f'radar_limit={self.radar_limit.get()}',*[f'radar_cat_{c}={int(var.get())}' for c,var in self.radar_filters.items()]]),encoding='ascii')
             os.replace(tmp,ROOT/'hud.cfg')
             self.ack.set('Saved locally • game acknowledgement unavailable')
             self.log('HUD settings saved to disk')
