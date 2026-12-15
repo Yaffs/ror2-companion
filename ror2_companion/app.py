@@ -1,9 +1,10 @@
 import os, json, time, threading, queue, subprocess, sys, argparse, traceback
 from pathlib import Path
 import tkinter as tk
-from tkinter import ttk, messagebox, simpledialog
+from tkinter import ttk, messagebox, simpledialog, filedialog
 import updater
 import launcher
+import bridge_setup
 from tray import Tray
 from telemetry import decode, display, changes, FIELDS
 
@@ -344,6 +345,10 @@ class App:
         self.history.bind('<MouseWheel>',lambda e:(self.history.yview_scroll(-int(e.delta/120),'units'),'break')[1])
         self.button(right,'Clear activity',self.clear_activity).pack(fill='x',pady=2)
         self.button(right,'Copy HUD diagnostics',self.copy_diagnostics).pack(fill='x',pady=2)
+        self.bridge_queue=queue.Queue();self.bridge_building=False
+        game,bep=bridge_setup.load_preset(ROOT)
+        self.bridge_game=tk.StringVar(value=game);self.bridge_bep=tk.StringVar(value=bep)
+        self.bridge_install_status=tk.StringVar(value='Saved paths loaded' if (ROOT/'bridge-paths.json').exists() else 'Select or confirm your installation paths once.')
         updates=self.pages['Updates']
         a=make_card(updates,'Application updates','Verified GitHub release packages')
         b=make_card(updates,'Game bridge','Manage the plugin installed in Risk of Rain 2')
@@ -352,7 +357,16 @@ class App:
         tk.Label(a.body,textvariable=self.status,bg=PANEL,fg=ACCENT,wraplength=400,justify='left').pack(anchor='w',pady=12)
         self.button(a.body,'Check for updates',self.update_check).pack(fill='x',pady=4)
         tk.Label(b.body,text='Required bridge: 0.2.14\nClose the game before installing.',bg=PANEL,fg=MUTED,justify='left').pack(anchor='w',pady=5)
+        for title,var in [('Game directory',self.bridge_game),('BepInEx profile directory',self.bridge_bep)]:
+            self.label(b.body,title)
+            row=tk.Frame(b.body,bg=PANEL);row.pack(fill='x',pady=(0,6))
+            tk.Entry(row,textvariable=var,bg=HEADER,fg=FG,insertbackground=FG,relief='flat',highlightthickness=1,highlightbackground=BORDER,highlightcolor=ACCENT,font=('Segoe UI',10)).pack(side='left',fill='x',expand=True,ipady=8)
+            browse=self.button(row,'Browse',lambda v=var:self.browse_bridge(v));browse.configure(width=85,height=36);browse.pack(side='right',padx=(5,0))
+        self.button(b.body,'Save installation preset',self.save_bridge_preset).pack(fill='x',pady=4)
+        self.button(b.body,'Auto-detect folders',self.detect_bridge_paths).pack(fill='x',pady=4)
         self.button(b.body,'Install / update game bridge',self.install_bridge).pack(fill='x',pady=4)
+        tk.Label(b.body,textvariable=self.bridge_install_status,bg=PANEL,fg=ACCENT,wraplength=400,justify='left').pack(anchor='w',pady=6)
+        self.button(b.body,'View bridge build log',self.open_bridge_log).pack(fill='x',pady=4)
         self.button(b.body,'Open data folder',lambda:os.startfile(ROOT)).pack(fill='x',pady=4)
         settings=self.pages['Settings']
         a=make_card(settings,'Background operation','Windows notification area')
@@ -405,6 +419,9 @@ class App:
         if self.close_to_tray.get():self.hide_to_tray()
         else:self.exit_requested()
     def exit_requested(self):
+        if self.bridge_building:
+            self.restore_window()
+            messagebox.showinfo('Bridge','Finish the bridge installation before exiting.',parent=self.root);return
         if self.updating:
             self.restore_window()
             messagebox.showinfo('Update','Finish the current update before exiting.',parent=self.root);return
@@ -477,6 +494,7 @@ class App:
             else:
                 title.set('No game activity yet' if i==0 else '—');detail.set('Launch the modded game' if i==0 else '')
     def poll(self):
+        self.poll_bridge()
         self.update_poll()
         try:
             stamp=STATE.stat().st_mtime_ns
@@ -588,12 +606,50 @@ class App:
             except OSError: lines.append(name+': missing')
         self.root.clipboard_clear();self.root.clipboard_append('\n\n'.join(lines))
         self.status.set('HUD diagnostics copied — paste into chat')
+    def browse_bridge(self,var):
+        path=filedialog.askdirectory(parent=self.root,initialdir=var.get() or str(Path.home()),mustexist=True)
+        if path:var.set(path)
+    def detect_bridge_paths(self):
+        game,bep=bridge_setup.suggestions()
+        if game:self.bridge_game.set(game)
+        if bep:self.bridge_bep.set(bep)
+        self.bridge_install_status.set('Review detected paths. Choose the active profile manually if several exist.')
+    def save_bridge_preset(self):
+        try:
+            paths=bridge_setup.save_preset(ROOT,self.bridge_game.get(),self.bridge_bep.get())
+            self.bridge_game.set(str(paths[0]));self.bridge_bep.set(str(paths[1]))
+            self.bridge_install_status.set('Preset saved • ready for future updates')
+            return paths
+        except (OSError,ValueError) as e:
+            self.bridge_install_status.set(str(e))
+            return None
+    def open_bridge_log(self):
+        try:os.startfile(ROOT/'bridge-build.log')
+        except OSError:messagebox.showinfo('Bridge','No bridge build log is available yet.',parent=self.root)
     def install_bridge(self):
-        if messagebox.askyesno('Bridge','Close Risk of Rain 2 before continuing. Is it closed?',parent=self.root):
-            try: os.startfile((Path(sys.executable).resolve().parent if getattr(sys,'frozen',False) else Path(__file__).resolve().parent)/'Install_Bridge.bat')
-            except OSError as e: messagebox.showerror('Bridge',str(e),parent=self.root)
+        if self.bridge_building or self.updating:return
+        paths=self.save_bridge_preset()
+        if not paths:return
+        if not messagebox.askyesno('Bridge','Install the bridge using your saved paths? Risk of Rain 2 must be closed.',parent=self.root):return
+        self.bridge_building=True
+        self.bridge_install_status.set('Checking game and SDK…')
+        source=Path(sys.executable).resolve().parent if getattr(sys,'frozen',False) else Path(__file__).resolve().parent
+        def work():
+            try:
+                result=bridge_setup.install(ROOT,source,*paths,progress=lambda msg:self.bridge_queue.put(('progress',msg)))
+                self.bridge_queue.put(('success',result))
+            except Exception as exc:self.bridge_queue.put(('error',str(exc)))
+        threading.Thread(target=work,daemon=True).start()
+    def poll_bridge(self):
+        while True:
+            try:kind,msg=self.bridge_queue.get_nowait()
+            except queue.Empty:return
+            self.bridge_install_status.set(msg)
+            if kind!='progress':
+                self.bridge_building=False
+                self.log('Bridge install: '+msg)
     def update_check(self, automatic=False):
-        if self.updating:
+        if self.updating or self.bridge_building:
             return
         cfg = ROOT / 'update_repo.txt'
         initial = cfg.read_text().strip() if cfg.exists() else 'Yaffs/ror2-companion'
