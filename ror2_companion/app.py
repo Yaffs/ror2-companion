@@ -318,7 +318,7 @@ class App:
         for title,var,lo,hi in [('Opacity',self.opacity,.35,1),('Scale',self.scale,.75,1.5)]:
             SmoothSlider(right,title,var,lo,hi).pack(fill='x',pady=5)
         self.button(right,'Reset in-game layout',self.reset_layout).pack(fill='x',pady=8)
-        tk.Label(right,text='F7 edit • arrows move • PgUp/PgDn resize\nHome reset • F8 hide/show',bg=PANEL,fg=MUTED,wraplength=400,justify='left').pack(anchor='w')
+        tk.Label(right,text='F7 pause & edit (solo) • drag panel to move\nDrag lower-right corner to resize • F7 saves\nHome reset • F8 hide/show',bg=PANEL,fg=MUTED,wraplength=400,justify='left').pack(anchor='w')
         self.button(right,'Save HUD settings',self.save).pack(fill='x',pady=(12,0))
         radar=self.pages['Stage radar']
         a=make_card(radar,'Marker settings','Manage detection and visibility')
@@ -369,7 +369,7 @@ class App:
         tk.Label(a.body,text='v'+VERSION,bg=PANEL,fg=FG,font=('Segoe UI',24,'bold')).pack(anchor='w')
         tk.Label(a.body,textvariable=self.status,bg=PANEL,fg=ACCENT,wraplength=400,justify='left').pack(anchor='w',pady=12)
         self.button(a.body,'Check for updates',self.update_check).pack(fill='x',pady=4)
-        tk.Label(b.body,text='Required bridge: 0.2.18\nClose the game before installing.',bg=PANEL,fg=MUTED,justify='left').pack(anchor='w',pady=5)
+        tk.Label(b.body,text='Required bridge: 0.2.19\nClose the game before installing.',bg=PANEL,fg=MUTED,justify='left').pack(anchor='w',pady=5)
         for title,var in [('Game directory',self.bridge_game),('BepInEx profile directory',self.bridge_bep)]:
             self.label(b.body,title)
             row=tk.Frame(b.body,bg=PANEL);row.pack(fill='x',pady=(0,6))
@@ -390,7 +390,7 @@ class App:
         tk.Label(a.body,text='Use the tray icon to reopen, toggle overlay and radar, check updates or exit. Detection continues while hidden.',bg=PANEL,fg=MUTED,wraplength=400,justify='left').pack(anchor='w',pady=6)
         self.button(a.body,'Hide to tray',self.hide_to_tray).pack(fill='x',pady=4)
         self.button(a.body,'Exit Companion',self.exit_requested).pack(fill='x',pady=4)
-        tk.Label(b.body,text='F6  Stage radar\nF7  Edit overlay layout\nF8  Toggle recommendation HUD',bg=PANEL,fg=FG,justify='left').pack(anchor='w',pady=8)
+        tk.Label(b.body,text='F6  Stage radar\nF7  Pause & edit overlay (solo)\nF8  Toggle recommendation HUD',bg=PANEL,fg=FG,justify='left').pack(anchor='w',pady=8)
         self.button(b.body,'Open data folder',lambda:os.startfile(ROOT)).pack(fill='x',pady=4)
         self.button(b.body,'Copy diagnostics',self.copy_diagnostics).pack(fill='x',pady=4)
         footer=tk.Frame(root,bg=BG);footer.pack(fill='x',padx=34,pady=8)
@@ -547,7 +547,7 @@ class App:
                     if radar_stage!=self.last_radar_stage and radar_stage[1]:
                         self.log(f"Stage radar: stage {raw.get('stage','?')} scan • {raw.get('radar_count',0)} found")
                     self.last_radar_stage=radar_stage
-                else:self.radar_status.set('Stage radar: old bridge '+str(bridge)+' — install required bridge 0.2.18')
+                else:self.radar_status.set('Stage radar: old bridge '+str(bridge)+' — install required bridge 0.2.19')
                 details=[]
                 for key,label in [('hud_error','HUD'),('data_error','Run data'),('rule_error','Rules'),('input_error','Hotkey'),('choice_error','Pickup observer')]:
                     if raw.get(key): details.append(label+': '+str(raw[key]))
@@ -560,7 +560,7 @@ class App:
                 if raw.get('layout_error'): details.append('Layout error: '+str(raw['layout_error']))
                 if raw.get('choice_detail'): details.append('Picker: '+str(raw['choice_detail']))
                 if raw.get('hud_frames') is not None: details.insert(0,'Draw frames: '+str(raw['hud_frames']))
-                if bridge!='0.2.18': details.insert(0,'Install the v0.2.18 bridge with the game closed.')
+                if bridge!='0.2.19': details.insert(0,'Install the v0.2.19 bridge with the game closed.')
                 if details: self.hud_status.set(self.hud_status.get()+'\n'+'\n'.join(details))
                 self.indicator.set_colors(bg=SOFT,fg=ACCENT)
             self.heartbeat.set(f'Last packet {age:.1f}s ago  •  {self.packets} reads')

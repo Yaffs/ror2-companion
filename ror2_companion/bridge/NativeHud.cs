@@ -9,10 +9,11 @@ using UnityEngine;
 public sealed class NativeHud {
     readonly string settings;
     readonly HudLayout layout;
-    public string LayoutStatus {get{return layout.Editing ? "Editing" : layout.Custom ? "Custom" : "Desktop default";}}
+    public string LayoutStatus {get{return layout.Editing ? (layout.Paused?"Editing — paused":"Editing") : !string.IsNullOrEmpty(layout.Notice)?layout.Notice:layout.Custom ? "Custom" : "Desktop default";}}
     public string LayoutError {get{return layout.Error;}}
     public void LayoutHotkey() {if(Input.GetKeyDown(KeyCode.F7)){hiddenByHotkey=false;layout.Toggle(right,scale);}layout.Tick(right,scale);}
     public void SaveLayout() {layout.Finish();}
+    public void KeepEditorCursor(){layout.KeepCursor();}
     bool visible = true, showRules = true, right = true;
     bool hiddenByHotkey;
     bool showExpansions=true, showArtifacts=true, hideIdle=false;
@@ -103,7 +104,7 @@ public sealed class NativeHud {
                 known = true;
             }
         } catch (Exception e) { known = false; RuleError = e.Message; }
-        RulesJson = ",\"phase\":"+Q(phase)+",\"difficulty\":"+Q(difficulty)+",\"rules_known\":"+(known?"true":"false")+",\"expansions\":"+Names(expansions)+",\"artifacts\":"+Names(artifacts)+",\"bridge_version\":\"0.2.18\"";
+        RulesJson = ",\"phase\":"+Q(phase)+",\"difficulty\":"+Q(difficulty)+",\"rules_known\":"+(known?"true":"false")+",\"expansions\":"+Names(expansions)+",\"artifacts\":"+Names(artifacts)+",\"bridge_version\":\"0.2.19\"";
         rulesKnown = known;
     }
     bool rulesKnown;
@@ -264,7 +265,8 @@ public sealed class NativeHud {
         if((!layout.Editing&&(!visible||hiddenByHotkey))||Event.current==null||Event.current.type!=EventType.Repaint)return false;
         if(!layout.Editing&&active&&hideIdle&&mode=="Auto"&&Choice.Kind=="idle")return false;
         if(Screen.width<1||Screen.height<1)return false;
-        float factor=Mathf.Min(Screen.width/1920f,Screen.height/1080f)*(layout.Custom||layout.Editing?layout.Scale:scale);
+        float baseFactor=Mathf.Min(Screen.width/1920f,Screen.height/1080f);
+        float factor=baseFactor*(layout.Custom||layout.Editing?layout.Scale:scale);
         var old=GUI.matrix;var oldColor=GUI.color;var oldBg=GUI.backgroundColor;var oldContent=GUI.contentColor;var oldDepth=GUI.depth;
         try {
             GUI.depth=-10000;GUI.matrix=Matrix4x4.TRS(Vector3.zero,Quaternion.identity,new Vector3(factor,factor,1));
@@ -278,7 +280,7 @@ public sealed class NativeHud {
             string fixedName=active&&mode=="Auto"&&Choice.Kind=="fixed"?Choice.Name:"";
             var rec=active?Recommendations():new List<Tuple<string,string>>();
             float H(string value,GUIStyle style) { return string.IsNullOrEmpty(value)?0:Mathf.Max(20,style.CalcHeight(new GUIContent(value),inner))+3; }
-            string footer=layout.Editing?"Arrows: move  •  PgUp/PgDn: resize\nHome: reset  •  F7: save & exit":"F7: move / resize  •  F8: hide";
+            string footer=layout.Editing?(layout.Paused?"PAUSED — Drag panel or corner to resize":"Drag panel or corner to resize")+"\nF7: save & exit  •  Home: reset":"F7: edit  •  F8: hide";
             float height=24+26+H(subtitle,bodyStyle)+H(rules,smallStyle)+H(notice,smallStyle)+H(fixedName,bodyStyle)+H(footer,smallStyle);
             foreach(var row in rec)height+=row.Item1!=""?28:H(row.Item2,bodyStyle);
             float maxFactor=Mathf.Min(Screen.width/(width+44),Screen.height/(height+20));
@@ -292,6 +294,8 @@ public sealed class NativeHud {
                 x=10+layout.X*Mathf.Max(0,Screen.width/factor-width-20);
                 y=10+layout.Y*Mathf.Max(0,Screen.height/factor-height-20);
             }
+            var panelRect=new Rect(x,y,width,height);
+            layout.SetBounds(panelRect,factor,baseFactor,width,height);
             if(layout.Editing)Bubble(new Rect(x-2,y-2,width+4,height+4),Mint,18);
             Bubble(new Rect(x,y,width,height),new Color(.045f,.075f,.11f,opacity),16);
             Bubble(new Rect(x+14,y+14,7,7),Mint,4);
@@ -313,6 +317,11 @@ public sealed class NativeHud {
                 } else Line(row.Item2,bodyStyle);
             }
             Line(footer,smallStyle);
+            if(layout.Editing){
+                // Visible corner handle matches the 24-unit mouse hit area.
+                Bubble(new Rect(x+width-24,y+height-24,22,22),new Color(.13f,.34f,.35f,1f),6);
+                GUI.Label(new Rect(x+width-21,y+height-24,20,23),"↘",smallStyle);
+            }
             drawn=true;lastDraw=Time.realtimeSinceStartup;Frames++;return true;
         } finally {GUI.matrix=old;GUI.color=oldColor;GUI.backgroundColor=oldBg;GUI.contentColor=oldContent;GUI.depth=oldDepth;}
     }

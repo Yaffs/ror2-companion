@@ -14,7 +14,7 @@ if not exist "%GAME%\Risk of Rain 2_Data\Managed\com.unity.multiplayer-hlapi.Run
 if exist "bridge\obj" rmdir /s /q "bridge\obj"
 if exist "bridge\bin" rmdir /s /q "bridge\bin"
 if not exist "%LOCALAPPDATA%\Yaffs\RoR2Companion" mkdir "%LOCALAPPDATA%\Yaffs\RoR2Companion"
-echo Building bridge v0.2.18...
+echo Building bridge v0.2.19...
 dotnet build bridge\Bridge.csproj -c Release "-p:GameRoot=%GAME%" "-p:BepRoot=%BEP%" > "%LOCALAPPDATA%\Yaffs\RoR2Companion\bridge-build.log" 2>&1
 set "BUILD_RESULT=%ERRORLEVEL%"
 type "%LOCALAPPDATA%\Yaffs\RoR2Companion\bridge-build.log"
@@ -22,7 +22,7 @@ if not "%BUILD_RESULT%"=="0" goto fail
 mkdir "%BEP%\plugins\YaffsCompanion" 2>nul
 copy /y "bridge\bin\Release\netstandard2.1\YaffsRoR2Bridge.dll" "%BEP%\plugins\YaffsCompanion\" || goto fail
 fc /b "bridge\bin\Release\netstandard2.1\YaffsRoR2Bridge.dll" "%BEP%\plugins\YaffsCompanion\YaffsRoR2Bridge.dll" >nul || goto fail
-echo Bridge v0.2.18 installed and file copy verified. Launch the modded game.
+echo Bridge v0.2.19 installed and file copy verified. Launch the modded game.
 pause
 exit /b 0
 :fail

@@ -14,6 +14,7 @@ public sealed class StageRadar {
         public string Category, Label;
         public Sprite Icon;
         public Renderer[] Renderers;
+        public Vector3 IconAnchor;
     }
     struct Visible {
         public Target Target;
@@ -236,6 +237,16 @@ public sealed class StageRadar {
         if(c is BarrelInteraction barrel&&barrel.Networkopened)return false;
         return !(c is Behaviour behaviour)||behaviour.isActiveAndEnabled;
     }
+    static Vector3 MarkerAnchor(Target target){
+        Vector3 fallback=target.Source.transform.position+Vector3.up*1.5f;
+        if(target.Renderers==null)return fallback;
+        bool found=false;Bounds bounds=new Bounds();
+        foreach(var renderer in target.Renderers){
+            if(!ModelRenderer(renderer))continue;
+            if(!found){bounds=renderer.bounds;found=true;}else bounds.Encapsulate(renderer.bounds);
+        }
+        return found?new Vector3(bounds.center.x,bounds.max.y+.30f,bounds.center.z):fallback;
+    }
     void RefreshEligible(){
         eligible.Clear();
         if(!body)return;
@@ -243,7 +254,7 @@ public sealed class StageRadar {
         foreach(var target in targets){
             if(!Current(target)||!Usable(target.Source))continue;
             float distance=(target.Source.transform.position-origin).sqrMagnitude;
-            if(range==0||distance<=range*range)eligible.Add(target);
+            if(range==0||distance<=range*range){target.IconAnchor=MarkerAnchor(target);eligible.Add(target);}
         }
         eligible.Sort((a,b)=>(a.Source.transform.position-origin).sqrMagnitude.CompareTo((b.Source.transform.position-origin).sqrMagnitude));
     }
@@ -390,8 +401,8 @@ public sealed class StageRadar {
         try{
             GUI.matrix=Matrix4x4.identity;GUI.depth=-9000;
             if(textStyle==null){
-                textStyle=new GUIStyle(GUI.skin.label){alignment=TextAnchor.MiddleCenter,fontSize=12,fontStyle=FontStyle.Bold};
-                fallbackStyle=new GUIStyle(textStyle){fontSize=16};
+                textStyle=new GUIStyle(GUI.skin.label){alignment=TextAnchor.MiddleCenter,fontSize=10,fontStyle=FontStyle.Bold};
+                fallbackStyle=new GUIStyle(textStyle){fontSize=11};
             }
             DrawStatus();
             if(!enabled||hidden||!body||!camera||(!WantsIcons&&string.IsNullOrEmpty(OutlineError)&&outlineSubscribed&&Time.unscaledTime-lastOutlineFrame<=3f)){Displayed=0;return;}
@@ -399,8 +410,8 @@ public sealed class StageRadar {
             Vector3 origin=body.transform.position;
             foreach(var t in eligible){
                 if(!Current(t))continue;
-                Vector3 pos=t.Source.transform.position+Vector3.up*1.5f;
-                float d=(pos-origin).sqrMagnitude;
+                Vector3 pos=t.IconAnchor;
+                float d=(t.Source.transform.position-origin).sqrMagnitude;
                 if(range>0&&d>range*range)continue;
                 Vector3 p=camera.WorldToScreenPoint(pos);
                 if(p.z<=0||p.x<24||p.x>Screen.width-24||p.y<70||p.y>Screen.height-24){
@@ -421,7 +432,8 @@ public sealed class StageRadar {
                 if(edge&&edgeCount>=8)continue;
                 if(Displayed>=maxMarkers)break;
                 float x=v.ScreenPoint.x,y=Screen.height-v.ScreenPoint.y;
-                float size=32f;
+                float size=20f;
+                y=Mathf.Clamp(y-(edge?0:12f),28f,Mathf.Max(28f,Screen.height-14f));
                 var marker=new Rect(x-size/2,y-size/2,size,size);
                 // Prefer the closest marker if several objects project onto the same pixels.
                 bool overlaps=false;
@@ -430,9 +442,9 @@ public sealed class StageRadar {
                 occupied.Add(new Rect(marker.x-5,marker.y-5,marker.width+10,marker.height+10));
                 var tint=Tint(v.Target.Category);
                 GUI.color=Color.white;
-                GUI.DrawTexture(new Rect(marker.x-2,marker.y-2,marker.width+4,marker.height+4),Texture2D.whiteTexture,ScaleMode.StretchToFill,true,0,new Color(tint.r,tint.g,tint.b,.9f),0,9);
-                GUI.DrawTexture(marker,Texture2D.whiteTexture,ScaleMode.StretchToFill,true,0,new Color(.035f,.06f,.09f,.92f),0,7);
-                if(!DrawIcon(v.Target.Icon,new Rect(marker.x+3,marker.y+3,size-6,size-6))){
+                GUI.DrawTexture(new Rect(marker.x-1,marker.y-1,marker.width+2,marker.height+2),Texture2D.whiteTexture,ScaleMode.StretchToFill,true,0,new Color(tint.r,tint.g,tint.b,.8f),0,5);
+                GUI.DrawTexture(marker,Texture2D.whiteTexture,ScaleMode.StretchToFill,true,0,new Color(.035f,.06f,.09f,.78f),0,4);
+                if(!DrawIcon(v.Target.Icon,new Rect(marker.x+2,marker.y+2,size-4,size-4))){
                     fallbackStyle.normal.textColor=tint;
                     GUI.Label(marker,Glyph(v.Target.Category),fallbackStyle);
                 }
@@ -442,8 +454,8 @@ public sealed class StageRadar {
                 if(label.Length>0){
                     textStyle.normal.textColor=tint;
                     float w=Mathf.Min(240,textStyle.CalcSize(new GUIContent(label)).x+12);
-                    var box=new Rect(Mathf.Clamp(x-w/2,0,Mathf.Max(0,Screen.width-w)),y+size/2+3,w,20);
-                    GUI.DrawTexture(box,Texture2D.whiteTexture,ScaleMode.StretchToFill,true,0,new Color(.025f,.045f,.07f,.83f),0,5);
+                    var box=new Rect(Mathf.Clamp(x-w/2,0,Mathf.Max(0,Screen.width-w)),y-size/2-16,w,14);
+                    GUI.DrawTexture(box,Texture2D.whiteTexture,ScaleMode.StretchToFill,true,0,new Color(.025f,.045f,.07f,.68f),0,4);
                     GUI.Label(box,label,textStyle);
                 }
                 Displayed++;if(edge)edgeCount++;

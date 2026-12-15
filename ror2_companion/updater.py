@@ -1,7 +1,7 @@
 import hashlib, json, re, zipfile, urllib.request, tempfile, os
 from pathlib import Path
 
-VERSION = '0.2.18'
+VERSION = '0.2.19'
 
 
 def version(s):

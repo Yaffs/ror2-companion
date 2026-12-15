@@ -37,3 +37,17 @@ class BridgeSourceTests(unittest.TestCase):
         radar=(Path(__file__).parent/'bridge'/'StageRadar.cs').read_text(encoding='utf-8-sig')
         self.assertIn('MinScanSeconds=10f, MaxScanSeconds=240f, ScanStepSeconds=10f',radar)
         self.assertIn('Mathf.Clamp(seconds,MinScanSeconds,MaxScanSeconds)',radar)
+
+    def test_mouse_editor_wiring(self):
+        root=Path(__file__).parent/'bridge'
+        layout=(root/'HudLayout.cs').read_text(encoding='utf-8-sig')
+        hud=(root/'NativeHud.cs').read_text(encoding='utf-8-sig')
+        bridge=(root/'Bridge.cs').read_text(encoding='utf-8-sig')
+        self.assertIn('RoR2Application.isInSinglePlayer',layout)
+        self.assertIn('Time.timeScale=0f',layout)
+        self.assertIn('Time.timeScale=previousTimeScale',layout)
+        self.assertIn('Input.GetMouseButtonDown(0)',layout)
+        self.assertIn('Gesture.Resize',layout)
+        self.assertIn('layout.SetBounds(panelRect,factor,baseFactor,width,height)',hud)
+        self.assertIn('void OnDisable(){hud?.SaveLayout();}',bridge)
+        self.assertNotIn('KeyCode.RightArrow',layout)
