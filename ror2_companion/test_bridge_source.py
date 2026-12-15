@@ -32,3 +32,8 @@ class BridgeSourceTests(unittest.TestCase):
             self.assertIn('case "'+key+'"',radar)
             self.assertIn("d.get('"+key+"')",app)
             self.assertIn("f'"+key+"=",app)
+
+    def test_radar_scan_bounds(self):
+        radar=(Path(__file__).parent/'bridge'/'StageRadar.cs').read_text(encoding='utf-8-sig')
+        self.assertIn('MinScanSeconds=10f, MaxScanSeconds=240f, ScanStepSeconds=10f',radar)
+        self.assertIn('Mathf.Clamp(seconds,MinScanSeconds,MaxScanSeconds)',radar)

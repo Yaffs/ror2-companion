@@ -32,7 +32,8 @@ public sealed class StageRadar {
     int range=0, maxMarkers=36;
     int runId=-1, stageId=-1, stageNumber=-1;
     float nextScan, nextSettings, nextRefresh;
-    float scanInterval=1.5f;
+    const float MinScanSeconds=10f, MaxScanSeconds=240f, ScanStepSeconds=10f;
+    float scanInterval=MinScanSeconds;
     string displayMode="Both";
     readonly List<Target> eligible=new List<Target>();
     readonly HashSet<int> outlinedRenderers=new HashSet<int>();
@@ -94,7 +95,7 @@ public sealed class StageRadar {
                     break;
                 case "radar_interval":
                     if(float.TryParse(kv[1],NumberStyles.Float,CultureInfo.InvariantCulture,out float seconds)&&!float.IsNaN(seconds)&&!float.IsInfinity(seconds)){
-                        seconds=Mathf.Clamp(seconds,.5f,15f);
+                        seconds=Mathf.Floor(Mathf.Clamp(seconds,MinScanSeconds,MaxScanSeconds)/ScanStepSeconds+.5f)*ScanStepSeconds;
                         if(Mathf.Abs(seconds-scanInterval)>.001f){scanInterval=seconds;if(nextScan>0)nextScan=Time.unscaledTime+scanInterval;}
                     }
                     break;

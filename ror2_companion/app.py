@@ -5,6 +5,7 @@ from tkinter import ttk, messagebox, simpledialog, filedialog
 import updater
 import launcher
 import bridge_setup
+from radar_preferences import MIN_SCAN_SECONDS, MAX_SCAN_SECONDS, SCAN_STEP_SECONDS, normalize_scan_interval, format_scan_interval
 from tray import Tray
 from telemetry import decode, display, changes, FIELDS
 
@@ -148,28 +149,33 @@ class StatusPill(tk.Canvas):
         self.create_text(29,h/2,anchor='w',text=self.var.get(),fill=self.fg,font=('Segoe UI',10,'bold'))
 
 class SmoothSlider(tk.Canvas):
-    def __init__(self,parent,title,var,lo,hi):
+    def __init__(self,parent,title,var,lo,hi,increment=.01,formatter=None):
         super().__init__(parent,bg=PANEL,height=51,highlightthickness=0,takefocus=True,cursor='hand2')
         self.title=title;self.var=var;self.lo=lo;self.hi=hi
+        self.increment=increment;self.formatter=formatter or (lambda value:f'{value:.0%}')
         self.bind('<Configure>',self.draw)
         self.bind('<Button-1>',self.move);self.bind('<B1-Motion>',self.move)
-        self.bind('<Left>',lambda e:self.step(-.01));self.bind('<Right>',lambda e:self.step(.01))
+        self.bind('<Left>',lambda e:self.step(-self.increment));self.bind('<Right>',lambda e:self.step(self.increment))
         self.bind('<Home>',lambda e:self.var.set(self.lo));self.bind('<End>',lambda e:self.var.set(self.hi))
         self.bind('<FocusIn>',self.draw);self.bind('<FocusOut>',self.draw)
         var.trace_add('write',lambda *args:self.draw())
     def step(self,d):
-        self.var.set(round(max(self.lo,min(self.hi,self.var.get()+d)),2))
+        self.set_value(self.var.get()+d)
+    def set_value(self,raw):
+        steps=round((raw-self.lo)/self.increment)
+        value=round(max(self.lo,min(self.hi,self.lo+steps*self.increment)),2)
+        if self.increment>=1:value=int(value)
+        if value!=self.var.get():self.var.set(value)
     def move(self,e):
         if self.focus_get()!=self:self.focus_set()
         fraction=max(0,min(1,(e.x-12)/max(1,self.winfo_width()-24)))
-        value=round(self.lo+fraction*(self.hi-self.lo),2)
-        if value!=self.var.get():self.var.set(value)
+        self.set_value(self.lo+fraction*(self.hi-self.lo))
     def draw(self,e=None):
         self.delete('all');w=self.winfo_width()
         if w<25:return
         x=12+(w-24)*max(0,min(1,(self.var.get()-self.lo)/(self.hi-self.lo)))
         self.create_text(1,10,anchor='w',text=self.title,fill=MUTED,font=('Segoe UI',10))
-        self.create_text(w-1,10,anchor='e',text=f'{self.var.get():.0%}',fill=FG,font=('Segoe UI',10,'bold'))
+        self.create_text(w-1,10,anchor='e',text=self.formatter(self.var.get()),fill=FG,font=('Segoe UI',10,'bold'))
         self.create_line(12,34,w-12,34,fill=BORDER,width=7,capstyle='round')
         self.create_line(12,34,x,34,fill=ACCENT,width=7,capstyle='round')
         self.create_oval(x-8,26,x+8,42,fill=ACCENT,outline=FG if self.focus_get()==self else ACCENT)
@@ -207,7 +213,7 @@ class App:
         self.choice_status=tk.StringVar(value='Item choice: not detected');self.last_choice=None
         self.radar_enabled=tk.BooleanVar(value=True);self.radar_labels=tk.BooleanVar(value=True);self.radar_distances=tk.BooleanVar(value=True)
         self.radar_range=tk.StringVar(value='All');self.radar_limit=tk.StringVar(value='36')
-        self.radar_interval=tk.StringVar(value='1.5');self.radar_display=tk.StringVar(value='Both')
+        self.radar_interval=tk.IntVar(value=MIN_SCAN_SECONDS);self.radar_display=tk.StringVar(value='Both')
         self.radar_filters={c:tk.BooleanVar(value=True) for c in ('Chest','Shrine','Newt','Printer','Scrapper','Drone','Shop','Barrel','Teleporter','Portal','Other')}
         self.radar_status=tk.StringVar(value='Stage radar: waiting for game')
         self.last_radar_stage=None
@@ -322,8 +328,10 @@ class App:
         Toggle(left,'Show names',self.radar_labels).pack(fill='x',pady=3)
         Toggle(left,'Show distances',self.radar_distances).pack(fill='x',pady=3)
         self.label(left,'Display style');Choices(left,self.radar_display,['Outline','Both','Icons']).pack(fill='x')
-        self.label(left,'Scan interval (seconds)');Choices(left,self.radar_interval,['0.5','1','1.5','2']).pack(fill='x')
-        Choices(left,self.radar_interval,['3','5','10','15']).pack(fill='x')
+        SmoothSlider(left,'Scan interval',self.radar_interval,MIN_SCAN_SECONDS,MAX_SCAN_SECONDS,increment=SCAN_STEP_SECONDS,formatter=format_scan_interval).pack(fill='x',pady=5)
+        ticks=tk.Frame(left,bg=PANEL);ticks.pack(fill='x')
+        tk.Label(ticks,text='10s',bg=PANEL,fg=MUTED).pack(side='left')
+        tk.Label(ticks,text='4m',bg=PANEL,fg=MUTED).pack(side='right')
         tk.Label(left,text='New stages scan immediately. Highlights remain active between scans.',bg=PANEL,fg=MUTED,wraplength=400,justify='left').pack(anchor='w',pady=5)
         self.label(left,'Marker range (m)');Choices(left,self.radar_range,['100','200','All']).pack(fill='x')
         self.label(left,'Maximum highlighted objects / icons');Choices(left,self.radar_limit,['18','36','60']).pack(fill='x')
@@ -361,7 +369,7 @@ class App:
         tk.Label(a.body,text='v'+VERSION,bg=PANEL,fg=FG,font=('Segoe UI',24,'bold')).pack(anchor='w')
         tk.Label(a.body,textvariable=self.status,bg=PANEL,fg=ACCENT,wraplength=400,justify='left').pack(anchor='w',pady=12)
         self.button(a.body,'Check for updates',self.update_check).pack(fill='x',pady=4)
-        tk.Label(b.body,text='Required bridge: 0.2.17\nClose the game before installing.',bg=PANEL,fg=MUTED,justify='left').pack(anchor='w',pady=5)
+        tk.Label(b.body,text='Required bridge: 0.2.18\nClose the game before installing.',bg=PANEL,fg=MUTED,justify='left').pack(anchor='w',pady=5)
         for title,var in [('Game directory',self.bridge_game),('BepInEx profile directory',self.bridge_bep)]:
             self.label(b.body,title)
             row=tk.Frame(b.body,bg=PANEL);row.pack(fill='x',pady=(0,6))
@@ -539,7 +547,7 @@ class App:
                     if radar_stage!=self.last_radar_stage and radar_stage[1]:
                         self.log(f"Stage radar: stage {raw.get('stage','?')} scan • {raw.get('radar_count',0)} found")
                     self.last_radar_stage=radar_stage
-                else:self.radar_status.set('Stage radar: old bridge '+str(bridge)+' — install required bridge 0.2.17')
+                else:self.radar_status.set('Stage radar: old bridge '+str(bridge)+' — install required bridge 0.2.18')
                 details=[]
                 for key,label in [('hud_error','HUD'),('data_error','Run data'),('rule_error','Rules'),('input_error','Hotkey'),('choice_error','Pickup observer')]:
                     if raw.get(key): details.append(label+': '+str(raw[key]))
@@ -552,7 +560,7 @@ class App:
                 if raw.get('layout_error'): details.append('Layout error: '+str(raw['layout_error']))
                 if raw.get('choice_detail'): details.append('Picker: '+str(raw['choice_detail']))
                 if raw.get('hud_frames') is not None: details.insert(0,'Draw frames: '+str(raw['hud_frames']))
-                if bridge!='0.2.17': details.insert(0,'Install the v0.2.17 bridge with the game closed.')
+                if bridge!='0.2.18': details.insert(0,'Install the v0.2.18 bridge with the game closed.')
                 if details: self.hud_status.set(self.hud_status.get()+'\n'+'\n'.join(details))
                 self.indicator.set_colors(bg=SOFT,fg=ACCENT)
             self.heartbeat.set(f'Last packet {age:.1f}s ago  •  {self.packets} reads')
@@ -577,7 +585,7 @@ class App:
             self.close_to_tray.set(d.get('close_to_tray','1')=='1')
             self.radar_enabled.set(d.get('radar_enabled','1')=='1');self.radar_labels.set(d.get('radar_labels','1')=='1');self.radar_distances.set(d.get('radar_distances','1')=='1')
             self.radar_display.set(d.get('radar_display') if d.get('radar_display') in ('Outline','Both','Icons') else 'Both')
-            self.radar_interval.set(d.get('radar_interval') if d.get('radar_interval') in ('0.5','1','1.5','2','3','5','10','15') else '1.5')
+            self.radar_interval.set(normalize_scan_interval(d.get('radar_interval')))
             self.radar_range.set(d.get('radar_range') if d.get('radar_range') in ('100','200') else 'All')
             self.radar_limit.set(d.get('radar_limit') if d.get('radar_limit') in ('18','36','60') else '36')
             for c,var in self.radar_filters.items():var.set(d.get('radar_cat_'+c,'1')=='1')
@@ -591,7 +599,7 @@ class App:
         if self.save_job is not None:self.root.after_cancel(self.save_job);self.save_job=None
         try:
             tmp=ROOT/'hud.cfg.tmp'
-            tmp.write_text('\n'.join([f'enabled={int(self.enabled.get())}',f'rules={int(self.rules.get())}',f'right={int(self.side.get()=="Right")}',f'opacity={self.opacity.get()}',f'scale={self.scale.get()}',f'picks={self.picks.get()}',f'mode={self.mode.get()}',f'expansions={int(self.show_expansions.get())}',f'artifacts={int(self.show_artifacts.get())}',f'hide_idle={int(self.hide_idle.get())}',f'close_to_tray={int(self.close_to_tray.get())}',f'radar_enabled={int(self.radar_enabled.get())}',f'radar_labels={int(self.radar_labels.get())}',f'radar_distances={int(self.radar_distances.get())}',f'radar_range={0 if self.radar_range.get()=="All" else self.radar_range.get()}',f'radar_limit={self.radar_limit.get()}',f'radar_interval={self.radar_interval.get()}',f'radar_display={self.radar_display.get()}',*[f'radar_cat_{c}={int(var.get())}' for c,var in self.radar_filters.items()]]),encoding='ascii')
+            tmp.write_text('\n'.join([f'enabled={int(self.enabled.get())}',f'rules={int(self.rules.get())}',f'right={int(self.side.get()=="Right")}',f'opacity={self.opacity.get()}',f'scale={self.scale.get()}',f'picks={self.picks.get()}',f'mode={self.mode.get()}',f'expansions={int(self.show_expansions.get())}',f'artifacts={int(self.show_artifacts.get())}',f'hide_idle={int(self.hide_idle.get())}',f'close_to_tray={int(self.close_to_tray.get())}',f'radar_enabled={int(self.radar_enabled.get())}',f'radar_labels={int(self.radar_labels.get())}',f'radar_distances={int(self.radar_distances.get())}',f'radar_range={0 if self.radar_range.get()=="All" else self.radar_range.get()}',f'radar_limit={self.radar_limit.get()}',f'radar_interval={normalize_scan_interval(self.radar_interval.get())}',f'radar_display={self.radar_display.get()}',*[f'radar_cat_{c}={int(var.get())}' for c,var in self.radar_filters.items()]]),encoding='ascii')
             os.replace(tmp,ROOT/'hud.cfg')
             self.ack.set('Settings saved locally')
         except OSError as e: messagebox.showerror('HUD',str(e),parent=self.root)
