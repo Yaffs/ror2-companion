@@ -15,3 +15,20 @@ class BridgeSourceTests(unittest.TestCase):
         root=Path(__file__).parent/'bridge'
         for name in ('Bridge.cs','NativeHud.cs'):
             self.assertIn(bridge_setup.BRIDGE_VERSION,(root/name).read_text(encoding='utf-8-sig'))
+
+    def test_radar_lifecycle_and_interval_wiring(self):
+        root=Path(__file__).parent
+        radar=(root/'bridge'/'StageRadar.cs').read_text(encoding='utf-8-sig')
+        bridge=(root/'bridge'/'Bridge.cs').read_text(encoding='utf-8-sig')
+        app=(root/'app.py').read_text(encoding='utf-8-sig')
+        self.assertEqual(radar.count('onPreRenderOutlineHighlight += RenderOutlines'),1)
+        self.assertEqual(radar.count('onPreRenderOutlineHighlight -= RenderOutlines'),1)
+        self.assertIn('radar.Start();',bridge)
+        self.assertIn('radar?.Dispose();',bridge)
+        self.assertIn('outline.AddHighlight(renderer,Tint(target.Category))',radar)
+        self.assertIn('nextScan=Time.unscaledTime+scanInterval;',radar)
+        self.assertIn('CultureInfo.InvariantCulture,out float seconds',radar)
+        for key in ('radar_interval','radar_display'):
+            self.assertIn('case "'+key+'"',radar)
+            self.assertIn("d.get('"+key+"')",app)
+            self.assertIn("f'"+key+"=",app)

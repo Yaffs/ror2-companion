@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using Path = System.IO.Path;
 using System.Linq;
+using System.Globalization;
 using System.Collections.Generic;
 using System.Reflection;
 using RoR2;
@@ -12,6 +13,7 @@ public sealed class StageRadar {
         public Component Source;
         public string Category, Label;
         public Sprite Icon;
+        public Renderer[] Renderers;
     }
     struct Visible {
         public Target Target;
@@ -29,7 +31,19 @@ public sealed class StageRadar {
     bool enabled=true, hidden=false, labels=true, distances=true;
     int range=0, maxMarkers=36;
     int runId=-1, stageId=-1, stageNumber=-1;
-    float nextScan, nextSettings;
+    float nextScan, nextSettings, nextRefresh;
+    float scanInterval=1.5f;
+    string displayMode="Both";
+    readonly List<Target> eligible=new List<Target>();
+    readonly HashSet<int> outlinedRenderers=new HashSet<int>();
+    public float ScanInterval {get{return scanInterval;}}
+    public string DisplayMode {get{return displayMode;}}
+    public int Outlined {get;private set;}
+    public string OutlineError {get;private set;}="";
+    bool outlineSubscribed;
+    float lastOutlineFrame=-100f;
+    bool WantsOutline {get{return displayMode!="Icons";}}
+    bool WantsIcons {get{return displayMode!="Outline";}}
     Camera camera;
     Type[] interactionTypes;
     int scanWarnings;
@@ -50,17 +64,40 @@ public sealed class StageRadar {
         settings=Path.Combine(root,"hud.cfg");
         foreach(string c in Categories)filters[c]=true;
     }
-    public void Toggle(){hidden=!hidden;nextScan=0;}
+    public void Start(){
+        if(outlineSubscribed)return;
+        try { OutlineHighlight.onPreRenderOutlineHighlight += RenderOutlines;outlineSubscribed=true;OutlineError=""; }
+        catch(Exception e){OutlineError=e.Message;}
+    }
+    public void Dispose(){
+        if(outlineSubscribed){
+            try { OutlineHighlight.onPreRenderOutlineHighlight -= RenderOutlines; }
+            catch(Exception){}
+            outlineSubscribed=false;
+        }
+        Clear();
+    }
+    public void Toggle(){hidden=!hidden;nextScan=0;nextRefresh=0;if(hidden)Clear();}
     public void ReadSettings(){
         if(Time.unscaledTime<nextSettings)return;
         nextSettings=Time.unscaledTime+1f;
         if(!File.Exists(settings))return;
+        bool rescan=false;
         foreach(string line in File.ReadAllLines(settings)){
             var kv=line.Split(new[]{'='},2);
             if(kv.Length!=2)continue;
             int n;
             switch(kv[0]){
                 case "radar_enabled":enabled=kv[1]=="1";break;
+                case "radar_display":
+                    if(kv[1]=="Both"||kv[1]=="Outline"||kv[1]=="Icons")displayMode=kv[1];
+                    break;
+                case "radar_interval":
+                    if(float.TryParse(kv[1],NumberStyles.Float,CultureInfo.InvariantCulture,out float seconds)&&!float.IsNaN(seconds)&&!float.IsInfinity(seconds)){
+                        seconds=Mathf.Clamp(seconds,.5f,15f);
+                        if(Mathf.Abs(seconds-scanInterval)>.001f){scanInterval=seconds;if(nextScan>0)nextScan=Time.unscaledTime+scanInterval;}
+                    }
+                    break;
                 case "radar_labels":labels=kv[1]=="1";break;
                 case "radar_distances":distances=kv[1]=="1";break;
                 case "radar_range":if(int.TryParse(kv[1],out n))range=Math.Max(0,Math.Min(1000,n));break;
@@ -68,15 +105,16 @@ public sealed class StageRadar {
                 default:
                     if(kv[0].StartsWith("radar_cat_",StringComparison.Ordinal)){
                         string c=kv[0].Substring(10);
-                        if(filters.ContainsKey(c))filters[c]=kv[1]=="1";
+                        if(filters.ContainsKey(c)&&filters[c]!=(kv[1]=="1")){filters[c]=kv[1]=="1";rescan=true;}
                     }
                     break;
             }
         }
+        if(rescan){nextScan=0;nextRefresh=0;}
     }
     void Clear(){
-        targets.Clear();visibleTargets.Clear();icons.Clear();seen.Clear();
-        Displayed=0;Summary="";camera=null;body=null;
+        targets.Clear();eligible.Clear();outlinedRenderers.Clear();visibleTargets.Clear();icons.Clear();seen.Clear();
+        Outlined=0;Displayed=0;Summary="";camera=null;body=null;lastOutlineFrame=-100f;
     }
     static string Classify(string value){
         string n=(value??"").ToLowerInvariant();
@@ -169,10 +207,70 @@ public sealed class StageRadar {
         icons[id]=sprite;
         return sprite;
     }
+    static bool ModelRenderer(Renderer renderer){
+        return renderer && (renderer is MeshRenderer || renderer is SkinnedMeshRenderer)
+            && renderer.gameObject.activeInHierarchy && renderer.enabled;
+    }
+    static Renderer[] FindRenderers(Component source){
+        // Respect the game's designated highlight models first; avoid particles and UI.
+        var found=new HashSet<Renderer>();
+        foreach(var highlight in source.GetComponentsInChildren<Highlight>(true)){
+            if(!highlight)continue;
+            if(ModelRenderer(highlight.targetRenderer))found.Add(highlight.targetRenderer);
+            if(Read(highlight,"targetRendererList","targetRenderers") is System.Collections.IEnumerable list){
+                foreach(var entry in list)if(entry is Renderer renderer&&ModelRenderer(renderer))found.Add(renderer);
+            }
+        }
+        if(found.Count==0){
+            foreach(var renderer in source.GetComponentsInChildren<Renderer>()){
+                if(ModelRenderer(renderer))found.Add(renderer);
+            }
+        }
+        return found.ToArray();
+    }
+    bool Current(Target target){
+        var c=target.Source;
+        if(!c||!c.gameObject.activeInHierarchy||!filters[target.Category])return false;
+        if(c is PurchaseInteraction purchase&&!purchase.available)return false;
+        if(c is BarrelInteraction barrel&&barrel.Networkopened)return false;
+        return !(c is Behaviour behaviour)||behaviour.isActiveAndEnabled;
+    }
+    void RefreshEligible(){
+        eligible.Clear();
+        if(!body)return;
+        Vector3 origin=body.transform.position;
+        foreach(var target in targets){
+            if(!Current(target)||!Usable(target.Source))continue;
+            float distance=(target.Source.transform.position-origin).sqrMagnitude;
+            if(range==0||distance<=range*range)eligible.Add(target);
+        }
+        eligible.Sort((a,b)=>(a.Source.transform.position-origin).sqrMagnitude.CompareTo((b.Source.transform.position-origin).sqrMagnitude));
+    }
+    void RenderOutlines(OutlineHighlight outline){
+        if(!enabled||hidden||!WantsOutline||!body||!Run.instance||!camera)return;
+        try{
+            var renderCamera=outline.GetComponent<Camera>();
+            if(renderCamera&&renderCamera!=camera)return;
+            Outlined=0;lastOutlineFrame=Time.unscaledTime;
+            outlinedRenderers.Clear();
+            foreach(var target in eligible){
+                if(Outlined>=maxMarkers)break;
+                if(!Current(target)||target.Renderers==null)continue;
+                if(range>0&&(target.Source.transform.position-body.transform.position).sqrMagnitude>range*range)continue;
+                bool added=false;
+                foreach(var renderer in target.Renderers){
+                    if(!ModelRenderer(renderer)||!outlinedRenderers.Add(renderer.GetInstanceID()))continue;
+                    outline.AddHighlight(renderer,Tint(target.Category));added=true;
+                }
+                if(added)Outlined++;
+            }
+            OutlineError="";
+        }catch(Exception e){OutlineError=e.Message;}
+    }
     void Add(Component source,string category,string label){
         if(!Usable(source)||!seen.Add(source.gameObject.GetInstanceID()))return;
         if(!filters[category])return;
-        targets.Add(new Target{Source=source,Category=category,Label=label,Icon=Icon(source)});
+        targets.Add(new Target{Source=source,Category=category,Label=label,Icon=Icon(source),Renderers=FindRenderers(source)});
     }
     void Scan(){
         targets.Clear();seen.Clear();scanWarnings=0;
@@ -232,14 +330,16 @@ public sealed class StageRadar {
         body=master?master.GetBody():null;
         if(!body){Clear();nextScan=0;Status="Waiting for player";return;}
         if(Time.unscaledTime>=nextScan){
-            nextScan=Time.unscaledTime+2f;
-            Scan();Error="";
+            nextScan=Time.unscaledTime+scanInterval;
+            Scan();Error="";nextRefresh=0;
         }
+        if(Time.unscaledTime>=nextRefresh){nextRefresh=Time.unscaledTime+.2f;RefreshEligible();}
         if(!camera||!camera.isActiveAndEnabled||camera.targetTexture!=null)camera=LocalCamera();
+        if(!WantsOutline||Time.unscaledTime-lastOutlineFrame>3f)Outlined=0;
         Status=camera?"Scanning stage "+(n+1):"Waiting for game camera";
         if(!string.IsNullOrEmpty(Error))Status="Radar retry pending";
     }
-    public void Fail(Exception e){Error=e.Message;Status="Radar error";Displayed=0;nextScan=Time.unscaledTime+2f;}
+    public void Fail(Exception e){Error=e.Message;Status="Radar error";eligible.Clear();Outlined=0;Displayed=0;nextScan=Time.unscaledTime+scanInterval;}
     static Color Tint(string c){
         switch(c){
             case "Chest":return new Color(1f,.83f,.38f);
@@ -273,7 +373,7 @@ public sealed class StageRadar {
         }catch{return false;}
     }
     void DrawStatus(){
-        string message="RADAR  •  "+(!enabled?"Disabled":hidden?"Hidden":!string.IsNullOrEmpty(Error)?"Error — check diagnostics":!body?"Waiting for player":!camera?"Waiting for camera":Count+" found / "+Displayed+" shown")+"  •  F6";
+        string message="RADAR  •  "+(!enabled?"Disabled":hidden?"Hidden":!string.IsNullOrEmpty(Error)?"Error — check diagnostics":!body?"Waiting for player":!camera?"Waiting for camera":Count+" found / "+Outlined+" outlined / "+Displayed+" icons"+(string.IsNullOrEmpty(OutlineError)?"":" / outline error"))+"  •  F6";
         GUI.color=Color.white;
         float w=Mathf.Min(Screen.width-16,textStyle.CalcSize(new GUIContent(message)).x+24);
         if(w<=0)return;
@@ -293,17 +393,17 @@ public sealed class StageRadar {
                 fallbackStyle=new GUIStyle(textStyle){fontSize=16};
             }
             DrawStatus();
-            if(!enabled||hidden||!body||!camera){Displayed=0;return;}
+            if(!enabled||hidden||!body||!camera||(!WantsIcons&&string.IsNullOrEmpty(OutlineError)&&outlineSubscribed&&Time.unscaledTime-lastOutlineFrame<=3f)){Displayed=0;return;}
             visibleTargets.Clear();
             Vector3 origin=body.transform.position;
-            foreach(var t in targets){
-                if(!t.Source||!t.Source.gameObject.activeInHierarchy)continue;
-                if(t.Source is PurchaseInteraction purchase&&!purchase.available)continue;
+            foreach(var t in eligible){
+                if(!Current(t))continue;
                 Vector3 pos=t.Source.transform.position+Vector3.up*1.5f;
                 float d=(pos-origin).sqrMagnitude;
                 if(range>0&&d>range*range)continue;
                 Vector3 p=camera.WorldToScreenPoint(pos);
                 if(p.z<=0||p.x<24||p.x>Screen.width-24||p.y<70||p.y>Screen.height-24){
+                    if(displayMode=="Both" && outlineSubscribed && string.IsNullOrEmpty(OutlineError) && Time.unscaledTime-lastOutlineFrame<=3f)continue;
                     Vector2 delta=new Vector2(p.x-Screen.width*.5f,p.y-Screen.height*.5f);
                     if(p.z<=0)delta=-delta;
                     if(delta.sqrMagnitude<1)delta=Vector2.down;

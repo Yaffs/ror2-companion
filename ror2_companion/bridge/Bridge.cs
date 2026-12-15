@@ -7,7 +7,7 @@ using BepInEx;
 using RoR2;
 using UnityEngine;
 
-[BepInPlugin("com.yaffs.ror2companion", "RoR2 Companion Bridge", "0.2.16")]
+[BepInPlugin("com.yaffs.ror2companion", "RoR2 Companion Bridge", "0.2.17")]
 public class Bridge : BaseUnityPlugin {
     NativeHud hud;
     StageRadar radar;
@@ -17,15 +17,16 @@ public class Bridge : BaseUnityPlugin {
     string path;
     string dataError = "", ruleError = "", inputError = "", rendererError = "";
     bool inputFailed;
-    string RulesFallback() { return ",\"phase\":\"unknown\",\"difficulty\":\"Unknown\",\"rules_known\":false,\"expansions\":[],\"artifacts\":[],\"bridge_version\":\"0.2.16\""; }
+    string RulesFallback() { return ",\"phase\":\"unknown\",\"difficulty\":\"Unknown\",\"rules_known\":false,\"expansions\":[],\"artifacts\":[],\"bridge_version\":\"0.2.17\""; }
     string HudJson() {
-        return ",\"hud_status\":"+Q(hud.Status)+",\"hud_error\":"+Q(rendererError)+",\"data_error\":"+Q(dataError)+",\"rule_error\":"+Q(ruleError)+",\"input_error\":"+Q(inputError)+",\"hud_frames\":"+hud.Frames+",\"choice_status\":"+Q(hud.Choice.Kind)+",\"choice_rarity\":"+Q(hud.Choice.Rarity)+",\"choice_count\":"+hud.Choice.Options.Count+",\"choice_error\":"+Q(pickupError)+",\"choice_detail\":"+Q(hud.Choice.Detail)+",\"layout_status\":"+Q(hud.LayoutStatus)+",\"layout_error\":"+Q(hud.LayoutError)+",\"radar_status\":"+Q(radar.Status)+",\"radar_count\":"+radar.Count+",\"radar_displayed\":"+radar.Displayed+",\"radar_scans\":"+radar.ScanCount+",\"radar_summary\":"+Q(radar.Summary)+",\"radar_error\":"+Q(radar.Error)+",\"radar_camera\":"+Q(radar.CameraName)+",\"radar_scene\":"+Q(radar.SceneName)+",\"radar_warnings\":"+radar.ScanWarnings;
+        return ",\"hud_status\":"+Q(hud.Status)+",\"hud_error\":"+Q(rendererError)+",\"data_error\":"+Q(dataError)+",\"rule_error\":"+Q(ruleError)+",\"input_error\":"+Q(inputError)+",\"hud_frames\":"+hud.Frames+",\"choice_status\":"+Q(hud.Choice.Kind)+",\"choice_rarity\":"+Q(hud.Choice.Rarity)+",\"choice_count\":"+hud.Choice.Options.Count+",\"choice_error\":"+Q(pickupError)+",\"choice_detail\":"+Q(hud.Choice.Detail)+",\"layout_status\":"+Q(hud.LayoutStatus)+",\"layout_error\":"+Q(hud.LayoutError)+",\"radar_status\":"+Q(radar.Status)+",\"radar_count\":"+radar.Count+",\"radar_displayed\":"+radar.Displayed+",\"radar_scans\":"+radar.ScanCount+",\"radar_summary\":"+Q(radar.Summary)+",\"radar_error\":"+Q(radar.Error)+",\"radar_camera\":"+Q(radar.CameraName)+",\"radar_scene\":"+Q(radar.SceneName)+",\"radar_warnings\":"+radar.ScanWarnings+",\"radar_outlined\":"+radar.Outlined+",\"radar_interval\":"+radar.ScanInterval.ToString(System.Globalization.CultureInfo.InvariantCulture)+",\"radar_mode\":"+Q(radar.DisplayMode)+",\"radar_outline_error\":"+Q(radar.OutlineError);
     }
     void Awake() {
         path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Yaffs", "RoR2Companion", "run.json");
         Directory.CreateDirectory(Path.GetDirectoryName(path));
         hud = new NativeHud(Path.GetDirectoryName(path));
         radar = new StageRadar(Path.GetDirectoryName(path));
+        radar.Start();
         // A minimal heartbeat does not depend on the rulebook, inventory or renderer.
         try { Publish("{\"active\":false"+RulesFallback()+HudJson()+"}"); }
         catch(Exception e) { Logger.LogError("Initial heartbeat: "+e); }
@@ -35,7 +36,7 @@ public class Bridge : BaseUnityPlugin {
             var renderer = hudObject.AddComponent<CompanionHudRenderer>();
             renderer.DrawFrame = Render;
         } catch(Exception e) { rendererError=e.Message; Logger.LogError("HUD initialization: "+e); }
-        Logger.LogInfo("RoR2 Companion Bridge 0.2.16 initialized");
+        Logger.LogInfo("RoR2 Companion Bridge 0.2.17 initialized");
     }
     static string Q(string s) {
         var b = new StringBuilder("\"");
@@ -114,6 +115,7 @@ public class Bridge : BaseUnityPlugin {
         if(File.Exists(path)) File.Replace(temp,path,null); else File.Move(temp,path);
     }
     void OnDestroy() {
+        radar?.Dispose();
         hud?.SaveLayout();
         if(hudObject) Destroy(hudObject);
         try { if(File.Exists(path)) File.Delete(path); } catch {}
