@@ -30,6 +30,13 @@ public sealed class StageRadar {
     readonly List<Rect> occupied=new List<Rect>();
     static readonly string[] Categories={"Chest","Shrine","Newt","Printer","Scrapper","Drone","Shop","Barrel","Teleporter","Portal","Other"};
     bool enabled=true, hidden=false, labels=true, distances=true;
+    bool enemyEnabled=true, enemyHidden=false, showStatus=false;
+    int enemyRange=100;
+    float nextEnemies;
+    readonly List<CharacterBody> enemies=new List<CharacterBody>();
+    readonly Dictionary<int,Renderer[]> enemyModels=new Dictionary<int,Renderer[]>();
+    public int EnemiesOutlined {get;private set;}
+    public string EnemyStatus {get;private set;}="Waiting for run";
     int range=0, maxMarkers=36;
     int runId=-1, stageId=-1, stageNumber=-1;
     float nextScan, nextSettings, nextRefresh;
@@ -79,7 +86,8 @@ public sealed class StageRadar {
         }
         Clear();
     }
-    public void Toggle(){hidden=!hidden;nextScan=0;nextRefresh=0;if(hidden)Clear();}
+    public void Toggle(){hidden=!hidden;nextScan=0;nextRefresh=0;}
+    public void ToggleEnemies(){enemyHidden=!enemyHidden;nextEnemies=0;}
     public void ReadSettings(){
         if(Time.unscaledTime<nextSettings)return;
         nextSettings=Time.unscaledTime+1f;
@@ -91,6 +99,9 @@ public sealed class StageRadar {
             int n;
             switch(kv[0]){
                 case "radar_enabled":enabled=kv[1]=="1";break;
+                case "enemy_enabled":enemyEnabled=kv[1]=="1";break;
+                case "enemy_range":if(int.TryParse(kv[1],out n))enemyRange=Mathf.Clamp(n,50,200);break;
+                case "radar_status_badge":showStatus=kv[1]=="1";break;
                 case "radar_display":
                     if(kv[1]=="Both"||kv[1]=="Outline"||kv[1]=="Icons")displayMode=kv[1];
                     break;
@@ -115,6 +126,7 @@ public sealed class StageRadar {
         if(rescan){nextScan=0;nextRefresh=0;}
     }
     void Clear(){
+        enemies.Clear();enemyModels.Clear();EnemiesOutlined=0;nextEnemies=0;
         targets.Clear();eligible.Clear();outlinedRenderers.Clear();visibleTargets.Clear();icons.Clear();seen.Clear();
         Outlined=0;Displayed=0;Summary="";camera=null;body=null;lastOutlineFrame=-100f;
     }
@@ -258,14 +270,55 @@ public sealed class StageRadar {
         }
         eligible.Sort((a,b)=>(a.Source.transform.position-origin).sqrMagnitude.CompareTo((b.Source.transform.position-origin).sqrMagnitude));
     }
+    bool EnemyEligible(CharacterBody other){
+        if(!other||other==body||!other.teamComponent||!body||!body.teamComponent||!other.healthComponent||!other.healthComponent.alive)return false;
+        var team=other.teamComponent.teamIndex;
+        if(team==body.teamComponent.teamIndex)return false;
+        string name=team.ToString();
+        return (name=="Monster"||name=="Lunar"||name=="Void") &&
+            (other.transform.position-body.transform.position).sqrMagnitude<=enemyRange*enemyRange;
+    }
+    void RefreshEnemies(){
+        enemies.Clear();enemyModels.Clear();EnemiesOutlined=0;
+        if(!enemyEnabled||enemyHidden){EnemyStatus="Disabled";return;}
+        if(!RoR2Application.isInSinglePlayer){EnemyStatus="Solo only";return;}
+        if(!body){EnemyStatus="Waiting for player";return;}
+        foreach(var other in CharacterBody.readOnlyInstancesList)
+            if(EnemyEligible(other))enemies.Add(other);
+        var origin=body.transform.position;
+        enemies.Sort((a,b)=>(a.transform.position-origin).sqrMagnitude.CompareTo((b.transform.position-origin).sqrMagnitude));
+        if(enemies.Count>32)enemies.RemoveRange(32,enemies.Count-32);
+        foreach(var other in enemies){
+            var model=other.modelLocator?other.modelLocator.modelTransform:null;
+            if(!model)continue;
+            var character=model.GetComponent<CharacterModel>();
+            if(character&&character.baseRendererInfos!=null)
+                enemyModels[other.GetInstanceID()]=character.baseRendererInfos.Select(info=>info.renderer).Where(ModelRenderer).Distinct().ToArray();
+            else enemyModels[other.GetInstanceID()]=model.GetComponentsInChildren<Renderer>().Where(ModelRenderer).ToArray();
+        }
+        EnemyStatus="Tracking "+enemies.Count+" hostile bodies";
+    }
+    void RenderEnemies(OutlineHighlight outline){
+        EnemiesOutlined=0;
+        if(!enemyEnabled||enemyHidden||!RoR2Application.isInSinglePlayer)return;
+        foreach(var other in enemies){
+            if(!EnemyEligible(other)||!enemyModels.TryGetValue(other.GetInstanceID(),out Renderer[] renderers))continue;
+            bool added=false;
+            foreach(var renderer in renderers){
+                if(!ModelRenderer(renderer)||!outlinedRenderers.Add(renderer.GetInstanceID()))continue;
+                outline.AddHighlight(renderer,new Color(1f,.28f,.24f));added=true;
+            }
+            if(added)EnemiesOutlined++;
+        }
+    }
     void RenderOutlines(OutlineHighlight outline){
-        if(!enabled||hidden||!WantsOutline||!body||!Run.instance||!camera)return;
+        if(!body||!Run.instance||!camera)return;
         try{
             var renderCamera=outline.GetComponent<Camera>();
             if(renderCamera&&renderCamera!=camera)return;
             Outlined=0;lastOutlineFrame=Time.unscaledTime;
             outlinedRenderers.Clear();
-            foreach(var target in eligible){
+            if(enabled&&!hidden&&WantsOutline)foreach(var target in eligible){
                 if(Outlined>=maxMarkers)break;
                 if(!Current(target)||target.Renderers==null)continue;
                 if(range>0&&(target.Source.transform.position-body.transform.position).sqrMagnitude>range*range)continue;
@@ -276,6 +329,7 @@ public sealed class StageRadar {
                 }
                 if(added)Outlined++;
             }
+            RenderEnemies(outline);
             OutlineError="";
         }catch(Exception e){OutlineError=e.Message;}
     }
@@ -335,12 +389,15 @@ public sealed class StageRadar {
             SceneName=scene;
             Clear();runId=r;stageId=s;stageNumber=n;ScanCount=0;nextScan=0;
         }
-        if(!run){Clear();Status="Waiting for stage";return;}
-        if(!enabled||hidden){Clear();nextScan=0;Status=enabled?"Hidden by F6":"Disabled in settings";return;}
+        if(!run){Clear();Status="Waiting for stage";EnemyStatus="Waiting for run";return;}
         var user=LocalUserManager.GetFirstLocalUser();
         var master=user==null?null:user.cachedMaster;
         body=master?master.GetBody():null;
-        if(!body){Clear();nextScan=0;Status="Waiting for player";return;}
+        if(!body){Clear();nextScan=0;Status="Waiting for player";EnemyStatus="Waiting for player";return;}
+        if(!camera||!camera.isActiveAndEnabled||camera.targetTexture!=null)camera=LocalCamera();
+        if(Time.unscaledTime>=nextEnemies){nextEnemies=Time.unscaledTime+.5f;RefreshEnemies();}
+        if(!enemyEnabled||enemyHidden||!RoR2Application.isInSinglePlayer)EnemiesOutlined=0;
+        if(!enabled||hidden){targets.Clear();eligible.Clear();icons.Clear();seen.Clear();Outlined=0;Displayed=0;nextScan=0;Status=enabled?"Hidden by F6":"Disabled in settings";return;}
         if(Time.unscaledTime>=nextScan){
             nextScan=Time.unscaledTime+scanInterval;
             Scan();Error="";nextRefresh=0;
@@ -404,7 +461,7 @@ public sealed class StageRadar {
                 textStyle=new GUIStyle(GUI.skin.label){alignment=TextAnchor.MiddleCenter,fontSize=10,fontStyle=FontStyle.Bold};
                 fallbackStyle=new GUIStyle(textStyle){fontSize=11};
             }
-            DrawStatus();
+            if(showStatus)DrawStatus();
             if(!enabled||hidden||!body||!camera||(!WantsIcons&&string.IsNullOrEmpty(OutlineError)&&outlineSubscribed&&Time.unscaledTime-lastOutlineFrame<=3f)){Displayed=0;return;}
             visibleTargets.Clear();
             Vector3 origin=body.transform.position;

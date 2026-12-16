@@ -57,3 +57,19 @@ class BridgeSourceTests(unittest.TestCase):
         self.assertIn('layout.SetBounds(panelRect,factor,baseFactor,width,height)',hud)
         self.assertIn('void OnDisable(){hud?.SaveLayout();}',bridge)
         self.assertNotIn('KeyCode.RightArrow',layout)
+
+    def test_contextual_recommendation_wiring(self):
+        root=Path(__file__).parent/'bridge'
+        hud=(root/'NativeHud.cs').read_text(encoding='utf-8-sig')
+        observer=(root/'PickupObserver.cs').read_text(encoding='utf-8-sig')
+        advisor=(root/'ItemAdvisor.cs').read_text(encoding='utf-8-sig')
+        radar=(root/'StageRadar.cs').read_text(encoding='utf-8-sig')
+        self.assertIn('if(!layout.Editing&&!ShouldShow)',hud)
+        self.assertIn('PickupObserver.CommandEnabled && Choice.Kind=="selection"',hud)
+        self.assertNotIn('GenericPickupController',observer)
+        self.assertIn('IsArtifactEnabled(RoR2Content.Artifacts.Command)',observer)
+        self.assertIn('Choice.Options.TryGetValue',hud)
+        self.assertIn('Has(artifacts,"Honor")',advisor)
+        self.assertIn('BossAdvisor.Bonus',advisor)
+        self.assertIn('RenderEnemies(outline);',radar)
+        self.assertIn('!RoR2Application.isInSinglePlayer',radar)

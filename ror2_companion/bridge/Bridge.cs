@@ -7,7 +7,7 @@ using BepInEx;
 using RoR2;
 using UnityEngine;
 
-[BepInPlugin("com.yaffs.ror2companion", "RoR2 Companion Bridge", "0.2.21")]
+[BepInPlugin("com.yaffs.ror2companion", "RoR2 Companion Bridge", "0.2.22")]
 public class Bridge : BaseUnityPlugin {
     NativeHud hud;
     StageRadar radar;
@@ -16,9 +16,9 @@ public class Bridge : BaseUnityPlugin {
     string pickupError = "";
     string path;
     string dataError = "", ruleError = "", inputError = "", rendererError = "";
-    string RulesFallback() { return ",\"phase\":\"unknown\",\"difficulty\":\"Unknown\",\"rules_known\":false,\"expansions\":[],\"artifacts\":[],\"bridge_version\":\"0.2.21\""; }
+    string RulesFallback() { return ",\"phase\":\"unknown\",\"difficulty\":\"Unknown\",\"rules_known\":false,\"expansions\":[],\"artifacts\":[],\"bridge_version\":\"0.2.22\""; }
     string HudJson() {
-        return ",\"hud_status\":"+Q(hud.Status)+",\"hud_error\":"+Q(rendererError)+",\"data_error\":"+Q(dataError)+",\"rule_error\":"+Q(ruleError)+",\"input_error\":"+Q(inputError)+",\"hud_frames\":"+hud.Frames+",\"choice_status\":"+Q(hud.Choice.Kind)+",\"choice_rarity\":"+Q(hud.Choice.Rarity)+",\"choice_count\":"+hud.Choice.Options.Count+",\"choice_error\":"+Q(pickupError)+",\"choice_detail\":"+Q(hud.Choice.Detail)+",\"layout_status\":"+Q(hud.LayoutStatus)+",\"layout_error\":"+Q(hud.LayoutError)+",\"radar_status\":"+Q(radar.Status)+",\"radar_count\":"+radar.Count+",\"radar_displayed\":"+radar.Displayed+",\"radar_scans\":"+radar.ScanCount+",\"radar_summary\":"+Q(radar.Summary)+",\"radar_error\":"+Q(radar.Error)+",\"radar_camera\":"+Q(radar.CameraName)+",\"radar_scene\":"+Q(radar.SceneName)+",\"radar_warnings\":"+radar.ScanWarnings+",\"radar_outlined\":"+radar.Outlined+",\"radar_interval\":"+radar.ScanInterval.ToString(System.Globalization.CultureInfo.InvariantCulture)+",\"radar_mode\":"+Q(radar.DisplayMode)+",\"radar_outline_error\":"+Q(radar.OutlineError);
+        return ",\"hud_status\":"+Q(hud.Status)+",\"hud_error\":"+Q(rendererError)+",\"data_error\":"+Q(dataError)+",\"rule_error\":"+Q(ruleError)+",\"input_error\":"+Q(inputError)+",\"hud_frames\":"+hud.Frames+",\"choice_status\":"+Q(hud.Choice.Kind)+",\"choice_rarity\":"+Q(hud.Choice.Rarity)+",\"choice_count\":"+hud.Choice.Options.Count+",\"choice_error\":"+Q(pickupError)+",\"choice_detail\":"+Q(hud.Choice.Detail)+",\"layout_status\":"+Q(hud.LayoutStatus)+",\"layout_error\":"+Q(hud.LayoutError)+",\"radar_status\":"+Q(radar.Status)+",\"radar_count\":"+radar.Count+",\"radar_displayed\":"+radar.Displayed+",\"radar_scans\":"+radar.ScanCount+",\"radar_summary\":"+Q(radar.Summary)+",\"radar_error\":"+Q(radar.Error)+",\"radar_camera\":"+Q(radar.CameraName)+",\"radar_scene\":"+Q(radar.SceneName)+",\"radar_warnings\":"+radar.ScanWarnings+",\"radar_outlined\":"+radar.Outlined+",\"radar_interval\":"+radar.ScanInterval.ToString(System.Globalization.CultureInfo.InvariantCulture)+",\"radar_mode\":"+Q(radar.DisplayMode)+",\"radar_outline_error\":"+Q(radar.OutlineError)+",\"enemy_status\":"+Q(radar.EnemyStatus)+",\"enemy_outlined\":"+radar.EnemiesOutlined;
     }
     void Awake() {
         path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Yaffs", "RoR2Companion", "run.json");
@@ -35,20 +35,20 @@ public class Bridge : BaseUnityPlugin {
             var renderer = hudObject.AddComponent<CompanionHudRenderer>();
             renderer.DrawFrame = Render;
         } catch(Exception e) { rendererError=e.Message; Logger.LogError("HUD initialization: "+e); }
-        Logger.LogInfo("RoR2 Companion Bridge 0.2.21 initialized");
+        Logger.LogInfo("RoR2 Companion Bridge 0.2.22 initialized");
     }
     static string Q(string s) {
         var b = new StringBuilder("\"");
         foreach(char c in s ?? "") { if(c=='"' || c=='\\') b.Append('\\').Append(c); else if(c<32) b.Append("\\u").Append(((int)c).ToString("x4")); else b.Append(c); }
         return b.Append('"').ToString();
     }
-    void Hotkey() { if (Input.GetKeyDown(KeyCode.F8)) hud.Toggle(); hud.LayoutHotkey(); if(Input.GetKeyDown(KeyCode.F6))radar.Toggle(); }
+    void Hotkey() { if (Input.GetKeyDown(KeyCode.F8)) hud.Toggle(); hud.LayoutHotkey(); if(Input.GetKeyDown(KeyCode.F6))radar.Toggle(); if(Input.GetKeyDown(KeyCode.F5))radar.ToggleEnemies(); }
     void Update() {
         try { Hotkey(); inputError=""; }
         catch(Exception e) { hud?.SaveLayout(); if(inputError!=e.Message)Logger.LogWarning("HUD hotkey unavailable: "+e); inputError=e.Message; }
         try { radar.Tick(); } catch(Exception e) { if(radar.Error!=e.Message)Logger.LogWarning("Radar scan: "+e); radar.Fail(e); }
         if(Time.unscaledTime >= nextPickup) {
-            nextPickup=Time.unscaledTime+.4f;
+            nextPickup=Time.unscaledTime+.15f;
             try { ScanPickup(); pickupError=""; }
             catch(Exception e) {
                 hud.SetChoice(PickupContext.Empty());

@@ -11,7 +11,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-BRIDGE_VERSION = '0.2.21'
+BRIDGE_VERSION = '0.2.22'
 MANAGED = Path('Risk of Rain 2_Data') / 'Managed'
 DLL = 'YaffsRoR2Bridge.dll'
 

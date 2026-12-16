@@ -212,7 +212,8 @@ class App:
         self.heartbeat=tk.StringVar(value='No valid packets received');self.ack=tk.StringVar(value='Settings not changed')
         self.enabled=tk.BooleanVar(value=True);self.rules=tk.BooleanVar(value=True)
         self.side=tk.StringVar(value='Right');self.opacity=tk.DoubleVar(value=.85);self.scale=tk.DoubleVar(value=1);self.picks=tk.StringVar(value='2')
-        self.mode=tk.StringVar(value='Auto');self.show_expansions=tk.BooleanVar(value=True);self.show_artifacts=tk.BooleanVar(value=True);self.hide_idle=tk.BooleanVar(value=False)
+        self.show_expansions=tk.BooleanVar(value=False);self.show_artifacts=tk.BooleanVar(value=False)
+        self.enemy_enabled=tk.BooleanVar(value=True);self.enemy_range=tk.StringVar(value='100');self.radar_badge=tk.BooleanVar(value=False)
         self.choice_status=tk.StringVar(value='Item choice: not detected');self.last_choice=None
         self.radar_enabled=tk.BooleanVar(value=True);self.radar_labels=tk.BooleanVar(value=True);self.radar_distances=tk.BooleanVar(value=True)
         self.radar_range=tk.StringVar(value='All');self.radar_limit=tk.StringVar(value='36')
@@ -312,10 +313,9 @@ class App:
         columns(overlay,[a,b]);left=a.body;right=b.body
         Toggle(left,'In-game HUD',self.enabled).pack(fill='x',pady=4)
         Toggle(left,'Show run settings',self.rules).pack(fill='x',pady=4)
-        self.label(left,'Overlay mode');Choices(left,self.mode,['Compact','Auto','Full']).pack(fill='x')
+        tk.Label(left,text='Recommendations appear only when you open a Command essence. F8 toggles them.',bg=PANEL,fg=MUTED,wraplength=400,justify='left').pack(anchor='w',pady=6)
         Toggle(left,'Show expansions',self.show_expansions).pack(fill='x',pady=3)
         Toggle(left,'Show artifacts',self.show_artifacts).pack(fill='x',pady=3)
-        Toggle(left,'Hide when idle (Auto)',self.hide_idle).pack(fill='x',pady=3)
         self.label(left,'Recommendations per rarity');Choices(left,self.picks,['1','2','3','4']).pack(fill='x')
         self.label(right,'Default position');Choices(right,self.side,['Left','Right']).pack(fill='x')
         for title,var,lo,hi in [('Opacity',self.opacity,.35,1),('Scale',self.scale,.75,1.5)]:
@@ -341,6 +341,10 @@ class App:
         tk.Label(left,textvariable=self.radar_status,bg=PANEL,fg=ACCENT,wraplength=400,justify='left').pack(anchor='w',pady=12)
         self.button(left,'Save radar settings',self.save).pack(fill='x')
         for c,var in self.radar_filters.items():Toggle(right,c,var).pack(fill='x',pady=1)
+        self.label(right,'Enemy outlines (solo only)',15,FG)
+        Toggle(right,'Outline hostile mobs (F5)',self.enemy_enabled).pack(fill='x',pady=3)
+        self.label(right,'Enemy range (m)');Choices(right,self.enemy_range,['50','100','150','200']).pack(fill='x')
+        Toggle(left,'Show radar status badge in game',self.radar_badge).pack(fill='x',pady=3)
         live=self.pages['Live detection']
         a=make_card(live,'Run telemetry','Values decoded from the bridge')
         b=make_card(live,'Session diagnostics','Latest packet and activity history')
@@ -406,17 +410,17 @@ class App:
         tk.Label(a.body,text='Use the tray icon to reopen, toggle overlay and radar, check updates or exit. Detection continues while hidden.',bg=PANEL,fg=MUTED,wraplength=400,justify='left').pack(anchor='w',pady=6)
         self.button(a.body,'Hide to tray',self.hide_to_tray).pack(fill='x',pady=4)
         self.button(a.body,'Exit Companion',self.exit_requested).pack(fill='x',pady=4)
-        tk.Label(b.body,text='F6  Stage radar\nF7  Native pause & edit overlay (solo)\nF8  Toggle recommendation HUD',bg=PANEL,fg=FG,justify='left').pack(anchor='w',pady=8)
+        tk.Label(b.body,text='F5  Enemy outlines (solo)\nF6  Stage radar\nF7  Native pause & edit overlay (solo)\nF8  Toggle recommendation HUD',bg=PANEL,fg=FG,justify='left').pack(anchor='w',pady=8)
         self.button(b.body,'Open data folder',lambda:os.startfile(ROOT)).pack(fill='x',pady=4)
         self.button(b.body,'Copy diagnostics',self.copy_diagnostics).pack(fill='x',pady=4)
         footer=tk.Frame(root,bg=BG);footer.pack(fill='x',padx=34,pady=8)
         tk.Label(footer,textvariable=self.ack,bg=BG,fg=MUTED).pack(side='left')
-        tk.Label(footer,text='HORIZON  •  F6 Radar    F7 Edit    F8 HUD',bg=BG,fg=MUTED).pack(side='right')
+        tk.Label(footer,text='HORIZON  •  F5 Enemies    F6 Radar    F7 Edit    F8 HUD',bg=BG,fg=MUTED).pack(side='right')
         self.nav_target='Overview'
         self.navigate('Overview')
         self.root.protocol('WM_DELETE_WINDOW',self.close_window)
         self.root.bind('<Destroy>',self.on_destroy,add='+')
-        for var in [self.enabled,self.rules,self.side,self.opacity,self.scale,self.picks,self.mode,self.show_expansions,self.show_artifacts,self.hide_idle,self.radar_enabled,self.radar_labels,self.radar_distances,self.radar_range,self.radar_limit,self.radar_interval,self.radar_display,self.close_to_tray,self.auto_bridge,*self.radar_filters.values()]:
+        for var in [self.enabled,self.rules,self.side,self.opacity,self.scale,self.picks,self.show_expansions,self.show_artifacts,self.enemy_enabled,self.enemy_range,self.radar_badge,self.radar_enabled,self.radar_labels,self.radar_distances,self.radar_range,self.radar_limit,self.radar_interval,self.radar_display,self.close_to_tray,self.auto_bridge,*self.radar_filters.values()]:
             var.trace_add('write',self.schedule_save)
         if '--smoke-test' not in sys.argv:
             self.tray.start()
@@ -574,6 +578,7 @@ class App:
                 if raw.get('radar_scene'): details.append('Radar scene: '+str(raw['radar_scene']))
                 if raw.get('radar_warnings'): details.append('Radar skipped objects/types: '+str(raw['radar_warnings']))
                 if raw.get('radar_outline_error'): details.append('Outline error: '+str(raw['radar_outline_error']))
+                if raw.get('enemy_status'): details.append('Enemies: '+str(raw['enemy_status'])+' • '+str(raw.get('enemy_outlined',0))+' outlined')
                 if raw.get('radar_error'): details.append('Radar error: '+str(raw['radar_error']))
                 if raw.get('layout_error'): details.append('Layout error: '+str(raw['layout_error']))
                 if raw.get('choice_detail'): details.append('Picker: '+str(raw['choice_detail']))
@@ -609,8 +614,9 @@ class App:
             self.radar_limit.set(d.get('radar_limit') if d.get('radar_limit') in ('18','36','60') else '36')
             for c,var in self.radar_filters.items():var.set(d.get('radar_cat_'+c,'1')=='1')
             self.enabled.set(d.get('enabled','1')=='1');self.rules.set(d.get('rules','1')=='1')
-            self.mode.set(d.get('mode','Auto') if d.get('mode','Auto') in ('Auto','Compact','Full') else 'Auto')
-            self.show_expansions.set(d.get('expansions','1')=='1');self.show_artifacts.set(d.get('artifacts','1')=='1');self.hide_idle.set(d.get('hide_idle','0')=='1')
+            self.show_expansions.set(d.get('expansions','0')=='1');self.show_artifacts.set(d.get('artifacts','0')=='1')
+            self.enemy_enabled.set(d.get('enemy_enabled','1')=='1');self.radar_badge.set(d.get('radar_status_badge','0')=='1')
+            self.enemy_range.set(d.get('enemy_range') if d.get('enemy_range') in ('50','100','150','200') else '100')
             self.side.set('Right' if d.get('right','1')=='1' else 'Left')
             self.opacity.set(float(d.get('opacity','.85')));self.scale.set(float(d.get('scale','1')));self.picks.set(d.get('picks','2'))
         except (OSError,ValueError): pass
@@ -618,7 +624,7 @@ class App:
         if self.save_job is not None:self.root.after_cancel(self.save_job);self.save_job=None
         try:
             tmp=ROOT/'hud.cfg.tmp'
-            tmp.write_text('\n'.join([f'enabled={int(self.enabled.get())}',f'rules={int(self.rules.get())}',f'right={int(self.side.get()=="Right")}',f'opacity={self.opacity.get()}',f'scale={self.scale.get()}',f'picks={self.picks.get()}',f'mode={self.mode.get()}',f'expansions={int(self.show_expansions.get())}',f'artifacts={int(self.show_artifacts.get())}',f'hide_idle={int(self.hide_idle.get())}',f'close_to_tray={int(self.close_to_tray.get())}',f'auto_bridge={int(self.auto_bridge.get())}',f'radar_enabled={int(self.radar_enabled.get())}',f'radar_labels={int(self.radar_labels.get())}',f'radar_distances={int(self.radar_distances.get())}',f'radar_range={0 if self.radar_range.get()=="All" else self.radar_range.get()}',f'radar_limit={self.radar_limit.get()}',f'radar_interval={normalize_scan_interval(self.radar_interval.get())}',f'radar_display={self.radar_display.get()}',*[f'radar_cat_{c}={int(var.get())}' for c,var in self.radar_filters.items()]]),encoding='ascii')
+            tmp.write_text('\n'.join([f'enabled={int(self.enabled.get())}',f'rules={int(self.rules.get())}',f'right={int(self.side.get()=="Right")}',f'opacity={self.opacity.get()}',f'scale={self.scale.get()}',f'picks={self.picks.get()}',f'expansions={int(self.show_expansions.get())}',f'artifacts={int(self.show_artifacts.get())}',f'enemy_enabled={int(self.enemy_enabled.get())}',f'enemy_range={self.enemy_range.get()}',f'radar_status_badge={int(self.radar_badge.get())}',f'close_to_tray={int(self.close_to_tray.get())}',f'auto_bridge={int(self.auto_bridge.get())}',f'radar_enabled={int(self.radar_enabled.get())}',f'radar_labels={int(self.radar_labels.get())}',f'radar_distances={int(self.radar_distances.get())}',f'radar_range={0 if self.radar_range.get()=="All" else self.radar_range.get()}',f'radar_limit={self.radar_limit.get()}',f'radar_interval={normalize_scan_interval(self.radar_interval.get())}',f'radar_display={self.radar_display.get()}',*[f'radar_cat_{c}={int(var.get())}' for c,var in self.radar_filters.items()]]),encoding='ascii')
             os.replace(tmp,ROOT/'hud.cfg')
             self.ack.set('Settings saved locally')
         except OSError as e: messagebox.showerror('HUD',str(e),parent=self.root)

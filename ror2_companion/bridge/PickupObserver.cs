@@ -14,7 +14,6 @@ public sealed class PickupContext {
     public static PickupContext Empty() { return new PickupContext(); }
 }
 public static class PickupObserver {
-    const float Radius = 10f;
     const BindingFlags Flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
     static object Read(object obj, params string[] names) {
         if(obj==null) return null;
@@ -38,23 +37,6 @@ public static class PickupObserver {
         if(value is GameObject go)return go.activeInHierarchy;
         if(value is Component c)return c.gameObject.activeInHierarchy;
         return false;
-    }
-    static bool TryIndex(object value,out PickupIndex index,int depth=0) {
-        if(value is PickupIndex p) {index=p;return true;}
-        if(value is UniquePickup unique) {index=unique.pickupIndex;return true;}
-        if(value!=null && depth<4) {
-            foreach(var name in new[]{"pickupIndex","pickup","pickupState","NetworkpickupState","NetworkPickupState","NetworkpickupIndex"}) {
-                var next=Read(value,name);
-                if(next!=null && TryIndex(next,out index,depth+1))return true;
-            }
-        }
-        index=default(PickupIndex);return false;
-    }
-    static bool Describe(object value,out string name,out string tier) {
-        name="";tier="";
-        PickupIndex index;
-        if(!TryIndex(value,out index))return false;
-        return DescribeIndex(index,out name,out tier);
     }
     static bool DescribeIndex(PickupIndex index,out string name,out string tier) {
         name="";tier="";
@@ -98,11 +80,11 @@ public static class PickupObserver {
         }
         return null;
     }
-    static PickupContext Choices(PickupPickerController picker,bool open) {
-        var ctx=new PickupContext{Kind=open?"selection":"essence"};
+    static PickupContext Choices(PickupPickerController picker) {
+        var ctx=new PickupContext{Kind="selection"};
         var options=picker.options;
         string source="controller";
-        if(open && (options==null || options.Length==0)) {
+        if(options==null || options.Length==0) {
             options=PanelOptions(picker);source="panel";
         }
         if(options!=null) {
@@ -128,31 +110,20 @@ public static class PickupObserver {
         ctx.Detail=source+": "+ctx.Total+" slots, "+ctx.Locked+" locked, "+ctx.Unresolved+" unresolved, "+ctx.Options.Count+" readable";
         return ctx;
     }
+    public static bool CommandEnabled {
+        get { return Run.instance && RunArtifactManager.instance && RoR2Content.Artifacts.Command
+            && RunArtifactManager.instance.IsArtifactEnabled(RoR2Content.Artifacts.Command); }
+    }
     public static PickupContext Scan(CharacterBody body,CharacterMaster master) {
-        if(!body || !master || !Run.instance)return PickupContext.Empty();
-        PickupPickerController nearest=null;
-        float best=Radius*Radius;
+        if(!body || !master || !CommandEnabled)return PickupContext.Empty();
         foreach(var picker in UnityEngine.Object.FindObjectsOfType<PickupPickerController>()) {
             if(!picker || !picker.gameObject.activeInHierarchy || !IsCommand(picker))continue;
+            if(!ActivePanel(Read(picker,"panelInstance"))&&!ActivePanel(Read(picker,"panelInstanceController")))continue;
             object prompt=picker.GetComponents<Component>().FirstOrDefault(c=>c && c.GetType().Name=="NetworkUIPromptController");
             var owner=Read(prompt,"currentParticipantMaster");
             if(Alive(owner) && !object.Equals(owner,master))continue;
-            bool panel=ActivePanel(Read(picker,"panelInstance")) || ActivePanel(Read(picker,"panelInstanceController"));
-            // A local active panel is more relevant than any nearby ground drop.
-            if(panel)return Choices(picker,true);
-            float dist=(picker.transform.position-body.transform.position).sqrMagnitude;
-            if(dist<best){best=dist;nearest=picker;}
+            return Choices(picker);
         }
-        if(nearest)return Choices(nearest,false);
-        PickupContext fixedDrop=null;best=Radius*Radius;
-        foreach(var pickup in UnityEngine.Object.FindObjectsOfType<GenericPickupController>()) {
-            if(!pickup || !pickup.gameObject.activeInHierarchy)continue;
-            float dist=(pickup.transform.position-body.transform.position).sqrMagnitude;
-            if(dist>=best)continue;
-            string name,tier;
-            if(!Describe(pickup,out name,out tier))continue;
-            best=dist;fixedDrop=new PickupContext{Kind="fixed",Name=name,Rarity=tier};
-        }
-        return fixedDrop??PickupContext.Empty();
+        return PickupContext.Empty();
     }
 }
