@@ -12,9 +12,10 @@ public sealed class HudLayout {
     readonly string path;
     public bool Editing {get;private set;}
     public string Notice {get;private set;}="";
-    public bool Paused {get{return Editing && Run.instance && Time.timeScale==0f;}}
-    bool ownsPause, ownsCursor, previousCursorVisible, previousNavigation, cursorCountOwned, gamepadCountOwned, navigationOwned;
-    float previousTimeScale;
+    public bool Paused {get{return Editing && Run.instance && nativePause && PauseManager.pauseScreenInstance==nativePause;}}
+    // Native pause owns the time scale and cursor during a run. The cursor lease below is lobby-only.
+    UnityEngine.Object nativePause;
+    bool ownsNativePause, ownsCursor, previousCursorVisible, previousNavigation, cursorCountOwned, gamepadCountOwned, navigationOwned;
     CursorLockMode previousCursorLock;
     MPEventSystem eventSystem;
     GameObject inputShield;
@@ -56,28 +57,30 @@ public sealed class HudLayout {
     public void Toggle(bool right,float defaultScale) {
         if(Editing){Finish();return;}
         if(Run.instance&&!RoR2Application.isInSinglePlayer){
-            Notice="Layout editing is available in solo runs or the lobby.";
-            return;
+            Notice="Layout editing is available in solo runs or the lobby.";return;
         }
         if(!Custom){X=right?1f:0f;Y=.30f;Scale=Mathf.Clamp(defaultScale,.65f,1.8f);}
         Notice="";Error="";gesture=Gesture.None;boundsReady=false;
         editRun=Run.instance?Run.instance.GetInstanceID():-1;
         editScene=UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;
         try {
-            // Leave an already-paused game paused. Only restore a pause we acquired.
-            if(Run.instance&&Time.timeScale>0f){
-                previousTimeScale=Time.timeScale;ownsPause=true;Time.timeScale=0f;
+            if(Run.instance){
+                // Reuse a pause menu that is already open. Close only the one we opened.
+                nativePause=PauseManager.pauseScreenInstance;
+                if(!nativePause){
+                    if(!PauseManager.IsAbleToPause || Time.timeScale<=0f)
+                        throw new InvalidOperationException("Native pause is not available. Close other menus and retry F7.");
+                    PauseManager.TogglePauseScreen();
+                    nativePause=PauseManager.pauseScreenInstance;
+                    ownsNativePause=nativePause!=null;
+                }
+                if(!nativePause)
+                    throw new InvalidOperationException("Game did not open its native pause screen.");
+            }else{
+                AcquireLobbyCursor();
             }
-            previousCursorVisible=Cursor.visible;previousCursorLock=Cursor.lockState;ownsCursor=true;
-            eventSystem=MPEventSystemManager.primaryEventSystem;
-            if(!eventSystem)eventSystem=MPEventSystemManager.kbmEventSystem;
-            if(Run.instance&&!eventSystem)throw new InvalidOperationException("Game input system not ready");
-            if(eventSystem){
-                previousNavigation=eventSystem.sendNavigationEvents;
-                eventSystem.cursorOpenerCount++;cursorCountOwned=true;
-                eventSystem.cursorOpenerForGamepadCount++;gamepadCountOwned=true;
-                eventSystem.sendNavigationEvents=false;navigationOwned=true;
-            }
+            // The game retains ownership of its pause UI. Only block mouse clicks on
+            // its buttons while the layout editor is active; never disable the pause screen.
             inputShield=new GameObject("Yaffs HUD edit input shield",typeof(RectTransform),typeof(Canvas),typeof(GraphicRaycaster));
             var canvas=inputShield.GetComponent<Canvas>();canvas.renderMode=RenderMode.ScreenSpaceOverlay;canvas.sortingOrder=32760;
             var blocker=new GameObject("Block underlying UI",typeof(RectTransform),typeof(Image));
@@ -85,20 +88,33 @@ public sealed class HudLayout {
             var rect=blocker.GetComponent<RectTransform>();
             rect.anchorMin=Vector2.zero;rect.anchorMax=Vector2.one;rect.offsetMin=Vector2.zero;rect.offsetMax=Vector2.zero;
             var image=blocker.GetComponent<Image>();image.color=Color.clear;image.raycastTarget=true;
-            Editing=true;KeepCursor();
+            Editing=true;
         }catch(Exception e){
             Editing=false;Release();Error=e.Message;Notice="Could not open layout editor.";
         }
     }
+    void AcquireLobbyCursor(){
+        previousCursorVisible=Cursor.visible;previousCursorLock=Cursor.lockState;ownsCursor=true;
+        eventSystem=MPEventSystemManager.primaryEventSystem;
+        if(!eventSystem)eventSystem=MPEventSystemManager.kbmEventSystem;
+        if(eventSystem){
+            previousNavigation=eventSystem.sendNavigationEvents;
+            eventSystem.cursorOpenerCount++;cursorCountOwned=true;
+            eventSystem.cursorOpenerForGamepadCount++;gamepadCountOwned=true;
+            eventSystem.sendNavigationEvents=false;navigationOwned=true;
+        }
+        Cursor.lockState=CursorLockMode.None;Cursor.visible=true;
+    }
     public void KeepCursor(){
-        if(!Editing)return;
+        // Never override the native pause manager's cursor during an active run.
+        if(!Editing||!ownsCursor)return;
         Cursor.lockState=CursorLockMode.None;Cursor.visible=true;
     }
     void Release(){
-        // Release independently: a destroyed UI object must not leave time or cursor stuck.
-        try {
+        // Drop the shield before resuming so the game cannot remain blocked by our UI.
+        try{
             if(inputShield){inputShield.SetActive(false);UnityEngine.Object.Destroy(inputShield);}
-        }catch(Exception){}
+        }catch(Exception e){Error=e.Message;}
         inputShield=null;
         try{
             if(eventSystem){
@@ -106,26 +122,25 @@ public sealed class HudLayout {
                 if(gamepadCountOwned)eventSystem.cursorOpenerForGamepadCount=Math.Max(0,eventSystem.cursorOpenerForGamepadCount-1);
                 if(navigationOwned)eventSystem.sendNavigationEvents=previousNavigation;
             }
-        }catch(Exception){}
+        }catch(Exception e){Error=e.Message;}
         eventSystem=null;cursorCountOwned=false;gamepadCountOwned=false;navigationOwned=false;
         try{
             if(ownsCursor){Cursor.lockState=previousCursorLock;Cursor.visible=previousCursorVisible;}
-        }catch(Exception){}
+        }catch(Exception e){Error=e.Message;}
         ownsCursor=false;
         try{
-            if(ownsPause&&Time.timeScale==0f){
-                var user=LocalUserManager.GetFirstLocalUser();
-                // A real pause screen now owns the pause if one opened during editing.
-                if(user==null||!user.pauseScreenController)Time.timeScale=previousTimeScale;
-            }
-        }catch(Exception){if(ownsPause&&Time.timeScale==0f)Time.timeScale=previousTimeScale;}
-        ownsPause=false;gesture=Gesture.None;boundsReady=false;
+            if(ownsNativePause && nativePause && PauseManager.pauseScreenInstance==nativePause)
+                PauseManager.ClosePauseScreen(true);
+        }catch(Exception e){Error=e.Message;Notice="Native resume failed. Use the game's Resume button or Escape.";}
+        finally{ownsNativePause=false;nativePause=null;gesture=Gesture.None;boundsReady=false;}
     }
     public void Finish(){
-        if(!Editing&&!ownsPause&&!ownsCursor)return;
+        if(!Editing&&!ownsNativePause&&!ownsCursor)return;
         Editing=false;
         Release();
+        string releaseError=Error;
         Save();
+        if(!string.IsNullOrEmpty(releaseError))Error=releaseError;
     }
     // Called on repaint with the actual clamped/scaled rectangle used to render the HUD.
     public void SetBounds(Rect rect,float factor,float baseScale,float width,float height){
@@ -148,9 +163,11 @@ public sealed class HudLayout {
         if(!Application.isFocused||run!=editRun||editScene!=UnityEngine.SceneManagement.SceneManager.GetActiveScene().name||(Run.instance&&!RoR2Application.isInSinglePlayer)){
             Finish();return;
         }
-        // Do not fight another game menu or pause controller if it takes over.
-        if(ownsPause&&Time.timeScale!=0f){Finish();Notice="Game resumed by another controller; layout saved.";return;}
-        if(ownsPause){var user=LocalUserManager.GetFirstLocalUser();if(user!=null&&user.pauseScreenController){Finish();return;}}
+        // If Escape or another controller has already closed/replaced the native menu,
+        // leave it alone and just release our editor.
+        if(editRun!=-1 && (!nativePause || PauseManager.pauseScreenInstance!=nativePause)){
+            Finish();Notice="Native pause ended; layout saved.";return;
+        }
         if(Input.GetKeyDown(KeyCode.Home)){
             gesture=Gesture.None;Custom=false;X=right?1f:0f;Y=.30f;Scale=Mathf.Clamp(defaultScale,.65f,1.8f);return;
         }

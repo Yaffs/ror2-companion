@@ -321,7 +321,7 @@ class App:
         for title,var,lo,hi in [('Opacity',self.opacity,.35,1),('Scale',self.scale,.75,1.5)]:
             SmoothSlider(right,title,var,lo,hi).pack(fill='x',pady=5)
         self.button(right,'Reset in-game layout',self.reset_layout).pack(fill='x',pady=8)
-        tk.Label(right,text='F7 pause & edit (solo) • drag panel to move\nDrag lower-right corner to resize • F7 saves\nHome reset • F8 hide/show',bg=PANEL,fg=MUTED,wraplength=400,justify='left').pack(anchor='w')
+        tk.Label(right,text='F7 native pause & edit (solo) • drag panel to move\nDrag lower-right corner to resize • F7 saves\nHome reset • F8 hide/show',bg=PANEL,fg=MUTED,wraplength=400,justify='left').pack(anchor='w')
         self.button(right,'Save HUD settings',self.save).pack(fill='x',pady=(12,0))
         radar=self.pages['Stage radar']
         a=make_card(radar,'Marker settings','Manage detection and visibility')
@@ -406,7 +406,7 @@ class App:
         tk.Label(a.body,text='Use the tray icon to reopen, toggle overlay and radar, check updates or exit. Detection continues while hidden.',bg=PANEL,fg=MUTED,wraplength=400,justify='left').pack(anchor='w',pady=6)
         self.button(a.body,'Hide to tray',self.hide_to_tray).pack(fill='x',pady=4)
         self.button(a.body,'Exit Companion',self.exit_requested).pack(fill='x',pady=4)
-        tk.Label(b.body,text='F6  Stage radar\nF7  Pause & edit overlay (solo)\nF8  Toggle recommendation HUD',bg=PANEL,fg=FG,justify='left').pack(anchor='w',pady=8)
+        tk.Label(b.body,text='F6  Stage radar\nF7  Native pause & edit overlay (solo)\nF8  Toggle recommendation HUD',bg=PANEL,fg=FG,justify='left').pack(anchor='w',pady=8)
         self.button(b.body,'Open data folder',lambda:os.startfile(ROOT)).pack(fill='x',pady=4)
         self.button(b.body,'Copy diagnostics',self.copy_diagnostics).pack(fill='x',pady=4)
         footer=tk.Frame(root,bg=BG);footer.pack(fill='x',padx=34,pady=8)
