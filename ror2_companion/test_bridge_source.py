@@ -89,3 +89,20 @@ class BridgeSourceTests(unittest.TestCase):
         self.assertNotIn("MenuItem('In-game overlay'",tray)
         self.assertIn('layout.Finish();End();',menu)
         self.assertIn('layout.CancelDrag()',menu)
+
+    def test_keybinding_routing(self):
+        root=Path(__file__).parent/'bridge'
+        bridge=(root/'Bridge.cs').read_text()
+        hud=(root/'NativeHud.cs').read_text()
+        layout=(root/'HudLayout.cs').read_text()
+        self.assertIn('keys.Refresh()',bridge)
+        for action in ('enemies','radar','settings','hud','reset'):
+            self.assertIn('keys.Pressed("'+action+'")',bridge)
+        for source in (bridge,hud,layout):
+            self.assertNotRegex(source,r'Input.GetKeyDown\(KeyCode\.(F[5678]|Home)\)')
+    def test_enemy_renderers_and_isolation(self):
+        radar=(Path(__file__).parent/'bridge'/'StageRadar.cs').read_text()
+        self.assertIn('TeamMask.GetEnemyTeams',radar)
+        self.assertIn('model.GetComponentsInChildren<Renderer>(true)',radar)
+        self.assertIn('RenderEnemies(outline);}catch(Exception e){EnemyError=e.Message;}',radar)
+        self.assertIn('EnemyError',radar)

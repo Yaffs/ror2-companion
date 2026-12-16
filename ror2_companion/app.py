@@ -5,6 +5,7 @@ from tkinter import ttk, messagebox, simpledialog, filedialog
 import updater
 import launcher
 import bridge_setup
+import keybindings
 from tray import Tray
 from telemetry import decode, display, changes, FIELDS
 
@@ -188,7 +189,7 @@ class App:
         self.indicator=StatusPill(top,self.link);self.indicator.pack(side='right')
         nav=tk.Frame(header.body,bg=HEADER);nav.pack(fill='x')
         self.nav={}
-        for title,ico in zip(('Live detection','Updates','Settings'),('pulse','download','gear')):
+        for title,ico in zip(('Live detection','Updates','Settings','Keybinds'),('pulse','download','gear','gear')):
             p=Pill(nav,title,lambda t=title:self.navigate(t),selected=title=='Live detection',nav_icon=ico)
             p.configure(height=37,width=140);p.pack(side='left',fill='x',expand=True,padx=3);self.nav[title]=p
         heading=tk.Frame(root,bg=BG);heading.pack(fill='x',padx=34,pady=(6,12))
@@ -216,7 +217,10 @@ class App:
                 parent.columnconfigure(i,weight=1,uniform='cards')
                 card.grid(row=0,column=i,sticky='nsew',padx=(0 if i==0 else 6,0 if i==len(items)-1 else 6),pady=(0,12))
         live=self.pages['Live detection']
-        tk.Label(live,text='In-game settings: press F7 in Risk of Rain 2.',bg=BG,fg=ACCENT,font=('Segoe UI',11)).grid(row=1,column=0,columnspan=2,sticky='w',pady=8)
+        self.bindings=keybindings.load(ROOT)
+        self.hotkey_hint=tk.StringVar()
+        self.refresh_key_hint()
+        tk.Label(live,textvariable=self.hotkey_hint,bg=BG,fg=ACCENT,font=('Segoe UI',11)).grid(row=1,column=0,columnspan=2,sticky='w',pady=8)
         a=make_card(live,'Run telemetry','Values decoded from the bridge')
         b=make_card(live,'Session diagnostics','Latest packet and activity history')
         columns(live,[a,b]);left=a.body;right=b.body
@@ -281,12 +285,27 @@ class App:
         tk.Label(a.body,text='Use the tray icon to reopen, check updates or exit. Detection continues while hidden.',bg=PANEL,fg=MUTED,wraplength=400,justify='left').pack(anchor='w',pady=6)
         self.button(a.body,'Hide to tray',self.hide_to_tray).pack(fill='x',pady=4)
         self.button(a.body,'Exit Companion',self.exit_requested).pack(fill='x',pady=4)
-        tk.Label(b.body,text='F5  Enemy outlines (solo)\nF6  Stage radar\nF7  In-game settings (solo / lobby)\nF8  Toggle recommendation HUD',bg=PANEL,fg=FG,justify='left').pack(anchor='w',pady=8)
+        self.button(b.body,'Configure keybinds',lambda:self.navigate('Keybinds')).pack(fill='x',pady=4)
         self.button(b.body,'Open data folder',lambda:os.startfile(ROOT)).pack(fill='x',pady=4)
         self.button(b.body,'Copy diagnostics',self.copy_diagnostics).pack(fill='x',pady=4)
+        keypage=self.pages['Keybinds']
+        keycard=make_card(keypage,'In-game keybinds','Click a key, then press its replacement. Changes save immediately.')
+        keycard.pack(fill='x',pady=(0,12))
+        self.key_labels={}
+        self.key_status=tk.StringVar(value='Bindings are local and apply in game within a second.')
+        for action,title in keybindings.LABELS.items():
+            row=tk.Frame(keycard.body,bg=PANEL);row.pack(fill='x',pady=5)
+            tk.Label(row,text=title,bg=PANEL,fg=FG,font=('Segoe UI',11)).pack(side='left')
+            value=tk.StringVar(value=keybindings.label(self.bindings[action]))
+            self.key_labels[action]=value
+            entry=tk.Button(row,textvariable=value,command=lambda k=action:self.capture_key(k),bg=HEADER,fg=ACCENT,activebackground=SOFT,activeforeground=FG,relief='flat',width=12,font=('Segoe UI',11,'bold'))
+            entry.pack(side='right',ipady=5)
+        tk.Label(keycard.body,textvariable=self.key_status,bg=PANEL,fg=MUTED,wraplength=700,justify='left').pack(anchor='w',pady=8)
+        self.button(keycard.body,'Restore default bindings',self.reset_keys).pack(fill='x',pady=4)
+        tk.Label(keycard.body,text='Function keys, letters, numbers and navigation keys supported. Avoid keys already used by the game. Escape cancels capture.',bg=PANEL,fg=MUTED,wraplength=700,justify='left').pack(anchor='w',pady=6)
         footer=tk.Frame(root,bg=BG);footer.pack(fill='x',padx=34,pady=8)
         tk.Label(footer,textvariable=self.ack,bg=BG,fg=MUTED).pack(side='left')
-        tk.Label(footer,text='HORIZON  •  F7 In-game settings',bg=BG,fg=MUTED).pack(side='right')
+        tk.Label(footer,textvariable=self.hotkey_hint,bg=BG,fg=MUTED).pack(side='right')
         self.nav_target='Live detection'
         self.navigate('Live detection')
         self.root.protocol('WM_DELETE_WINDOW',self.close_window)
@@ -301,6 +320,37 @@ class App:
         self.root.after(150,self.poll_tray)
         self.root.after(150,self.poll_updates)
         self.poll()
+    def refresh_key_hint(self):
+        self.hotkey_hint.set('In-game settings: '+keybindings.label(self.bindings['settings']))
+    def apply_keys(self,bindings):
+        try:keybindings.save(ROOT,bindings)
+        except (OSError,ValueError) as exc:
+            self.key_status.set(str(exc));return False
+        self.bindings=dict(bindings)
+        for k,v in self.key_labels.items():v.set(keybindings.label(self.bindings[k]))
+        self.refresh_key_hint()
+        self.key_status.set('Saved • applied automatically in game')
+        return True
+    def reset_keys(self):
+        self.apply_keys(keybindings.DEFAULTS)
+    def capture_key(self,action):
+        dialog=tk.Toplevel(self.root);dialog.title('Assign key');dialog.transient(self.root)
+        dialog.configure(bg=PANEL);dialog.resizable(False,False)
+        tk.Label(dialog,text=keybindings.LABELS[action]+'\nPress a new key or Escape to cancel.',bg=PANEL,fg=FG,padx=24,pady=24).pack()
+        note=tk.StringVar(value='')
+        tk.Label(dialog,textvariable=note,bg=PANEL,fg=ACCENT,padx=12,pady=8).pack()
+        def capture(event):
+            if event.keysym=='Escape':dialog.destroy();return 'break'
+            key=keybindings.from_event(event.keysym)
+            if key is None or event.state & 0x000d:
+                note.set('Choose a supported single key, without modifiers.');return 'break'
+            if any(k!=action and v==key for k,v in self.bindings.items()):
+                note.set('That key is already assigned.');return 'break'
+            candidate=dict(self.bindings);candidate[action]=key
+            if self.apply_keys(candidate):dialog.destroy()
+            else:note.set(self.key_status.get())
+            return 'break'
+        dialog.bind('<KeyPress>',capture);dialog.grab_set();dialog.focus_force()
     def schedule_save(self,*args):
         if self.save_job is not None:self.root.after_cancel(self.save_job)
         self.save_job=self.root.after(250,self.save)
@@ -377,7 +427,7 @@ class App:
         self.scroll_job=None;self.scroll_target=None;self.nav_target=title
         for page in self.pages.values():page.pack_forget()
         self.pages[title].pack(fill='x',expand=True)
-        subtitles={'Live detection':'Inspect incoming game telemetry and activity','Updates':'Manage application releases and the game bridge','Settings':'Background operation and preferences'}
+        subtitles={'Live detection':'Inspect incoming game telemetry and activity','Updates':'Manage application releases and the game bridge','Settings':'Background operation and preferences','Keybinds':'Customize in-game keyboard shortcuts'}
         self.page_title.set(title);self.page_sub.set(subtitles[title])
         for name,button in self.nav.items():
             button.selected=name==title;button.redraw()
@@ -434,6 +484,8 @@ class App:
                 if raw.get('radar_scene'): details.append('Radar scene: '+str(raw['radar_scene']))
                 if raw.get('radar_warnings'): details.append('Radar skipped objects/types: '+str(raw['radar_warnings']))
                 if raw.get('radar_outline_error'): details.append('Outline error: '+str(raw['radar_outline_error']))
+                if raw.get('keybind_error'): details.append('Keybinds: '+str(raw['keybind_error']))
+                if raw.get('enemy_error'): details.append('Enemy outline: '+str(raw['enemy_error']))
                 if raw.get('enemy_status'): details.append('Enemies: '+str(raw['enemy_status'])+' • '+str(raw.get('enemy_outlined',0))+' outlined')
                 if raw.get('radar_error'): details.append('Radar error: '+str(raw['radar_error']))
                 if raw.get('settings_error'): details.append('Game settings: '+str(raw['settings_error']))
@@ -683,7 +735,7 @@ def main():
         if args.smoke_test:
             import pystray
             from PIL import Image
-            assert tuple(app.pages)==('Live detection','Updates','Settings')
+            assert tuple(app.pages)==('Live detection','Updates','Settings','Keybinds')
             for page in app.pages:app.navigate(page)
             app.navigate('Live detection')
             app.tray.ready.set();app.hide_to_tray();assert app.hidden

@@ -10,14 +10,15 @@ public sealed class NativeHud {
     readonly GameSettings settings;
     int settingsRevision=-1;
     readonly HudLayout layout;
+    readonly Keybindings keys;
     readonly GameSettingsMenu menu;
     public bool MenuOpen {get{return menu.Open;}}
     public string LayoutStatus {get{return layout.Editing ? (layout.Paused?"Editing — paused":"Editing") : !string.IsNullOrEmpty(layout.Notice)?layout.Notice:layout.Custom ? "Custom" : "Game default";}}
     public string LayoutError {get{return layout.Error;}}
-    public void LayoutHotkey() {
+    public void LayoutHotkey(bool toggle,bool reset) {
         ReadSettings();
-        if(Input.GetKeyDown(KeyCode.F7)){if(layout.Editing){layout.Finish();menu.End();}else{layout.Toggle(right,scale);menu.Begin();}}
-        layout.Tick(right,scale,menu.DragAllowed);
+        if(toggle){if(layout.Editing){layout.Finish();menu.End();}else{layout.Toggle(right,scale);menu.Begin();}}
+        layout.Tick(right,scale,menu.DragAllowed,reset);
         if(!layout.Editing)menu.End();
     }
     public void DrawMenu(){menu.Draw();}
@@ -42,7 +43,7 @@ public sealed class NativeHud {
     public string RuleError { get; private set; } = "";
     public string Status { get { return layout.Editing ? "In-game settings open" : !visible ? "Disabled in settings" : !ShouldShow ? "Hidden — waiting for Command selection" : drawn && Time.realtimeSinceStartup-lastDraw<3f ? (active ? "Rendered in game" : "Lobby test rendered") : "Waiting for Unity draw"; } }
     bool ShouldShow {get{return active && PickupObserver.CommandEnabled && Choice.Kind=="selection";}}
-    public NativeHud(string root,GameSettings settings) { this.settings=settings; layout=new HudLayout(root);menu=new GameSettingsMenu(settings,layout);ReadSettings(); }
+    public NativeHud(string root,GameSettings settings,Keybindings keys) { this.settings=settings;this.keys=keys; layout=new HudLayout(root);menu=new GameSettingsMenu(settings,layout,keys);ReadSettings(); }
     static object Member(object obj, string name) {
         if (obj == null) return null;
         var t = obj.GetType();
@@ -115,7 +116,7 @@ public sealed class NativeHud {
                 known = true;
             }
         } catch (Exception e) { known = false; RuleError = e.Message; }
-        RulesJson = ",\"phase\":"+Q(phase)+",\"difficulty\":"+Q(difficulty)+",\"rules_known\":"+(known?"true":"false")+",\"expansions\":"+Names(expansions)+",\"artifacts\":"+Names(artifacts)+",\"bridge_version\":\"0.2.23\"";
+        RulesJson = ",\"phase\":"+Q(phase)+",\"difficulty\":"+Q(difficulty)+",\"rules_known\":"+(known?"true":"false")+",\"expansions\":"+Names(expansions)+",\"artifacts\":"+Names(artifacts)+",\"bridge_version\":\"0.2.24\"";
         rulesKnown = known;
     }
     bool rulesKnown;
@@ -203,7 +204,7 @@ public sealed class NativeHud {
                 rec.Add(Tuple.Create("Green",""));rec.Add(Tuple.Create("","1.  Sample recommendation"));rec.Add(Tuple.Create("","2.  Sample recommendation"));
             }
             float H(string value,GUIStyle style) {return string.IsNullOrEmpty(value)?0:Mathf.Max(17,style.CalcHeight(new GUIContent(value),inner))+2;}
-            string footer=layout.Editing?(layout.Paused?"PAUSED — Drag panel or corner":"Drag panel or corner")+" \nF7: save & exit  •  Home: reset":"";
+            string footer=layout.Editing?(layout.Paused?"PAUSED — Drag panel or corner":"Drag panel or corner")+" \n"+keys.Label("settings")+": save & exit  •  "+keys.Label("reset")+": reset":"";
             float height=43+H(subtitle,bodyStyle)+H(rules,smallStyle)+H(notice,smallStyle)+H(footer,smallStyle);
             foreach(var row in rec)height+=row.Item1!=""?28:H(row.Item2,bodyStyle);
             float maxFactor=Mathf.Min(Screen.width/(width+44),Screen.height/(height+20));

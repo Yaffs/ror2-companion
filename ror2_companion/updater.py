@@ -1,7 +1,7 @@
 import hashlib, json, re, zipfile, urllib.request, tempfile, os, time
 from pathlib import Path
 
-VERSION = '0.2.23'
+VERSION = '0.2.24'
 
 
 def version(s):
@@ -40,7 +40,7 @@ def check(repo):
     return tag, asset
 
 
-REQUIRED = ('app.py','engine.py','Launch.bat','updater.py','launcher.py','telemetry.py','Install_Bridge.bat','RoR2Companion.exe','bridge/Bridge.csproj','bridge/Bridge.cs','bridge/NativeHud.cs','bridge/StageRadar.cs','bridge/HudLayout.cs','bridge/GameSettings.cs','bridge/GameSettingsMenu.cs','bridge_setup.py','radar_preferences.py','tray.py')
+REQUIRED = ('app.py','engine.py','Launch.bat','updater.py','launcher.py','telemetry.py','Install_Bridge.bat','RoR2Companion.exe','bridge/Bridge.csproj','bridge/Bridge.cs','bridge/NativeHud.cs','bridge/StageRadar.cs','bridge/HudLayout.cs','bridge/GameSettings.cs','bridge/GameSettingsMenu.cs','bridge/Keybindings.cs','keybindings.py','bridge_setup.py','radar_preferences.py','tray.py')
 
 def install(tag, asset, root, progress=lambda phase,done,total,speed:None):
     version(tag)

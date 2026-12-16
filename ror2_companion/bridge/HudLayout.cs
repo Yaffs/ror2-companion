@@ -69,7 +69,7 @@ public sealed class HudLayout {
                 nativePause=PauseManager.pauseScreenInstance;
                 if(!nativePause){
                     if(!PauseManager.IsAbleToPause || Time.timeScale<=0f)
-                        throw new InvalidOperationException("Native pause is not available. Close other menus and retry F7.");
+                        throw new InvalidOperationException("Native pause is not available. Close other menus and retry the settings hotkey.");
                     PauseManager.TogglePauseScreen();
                     nativePause=PauseManager.pauseScreenInstance;
                     ownsNativePause=nativePause!=null;
@@ -159,7 +159,7 @@ public sealed class HudLayout {
     }
     public void CancelDrag(){gesture=Gesture.None;boundsReady=false;}
     public void Reset(bool right,float defaultScale){CancelDrag();Custom=false;X=right?1f:0f;Y=.30f;Scale=Mathf.Clamp(defaultScale,.65f,1.8f);Save();}
-    public void Tick(bool right,float defaultScale,bool allowDrag){
+    public void Tick(bool right,float defaultScale,bool allowDrag,bool reset){
         if(!Editing)return;
         int run=Run.instance?Run.instance.GetInstanceID():-1;
         if(!Application.isFocused||run!=editRun||editScene!=UnityEngine.SceneManagement.SceneManager.GetActiveScene().name||(Run.instance&&!RoR2Application.isInSinglePlayer)){
@@ -171,7 +171,7 @@ public sealed class HudLayout {
             Finish();Notice="Native pause ended; layout saved.";return;
         }
         if(!allowDrag){gesture=Gesture.None;return;}
-        if(Input.GetKeyDown(KeyCode.Home)){Reset(right,defaultScale);return;}
+        if(reset){Reset(right,defaultScale);return;}
         if(!boundsReady)return;
         Vector3 input=Input.mousePosition;
         Vector2 mouse=new Vector2(input.x,Screen.height-input.y);

@@ -6,6 +6,7 @@ using UnityEngine;
 public sealed class GameSettingsMenu {
     readonly GameSettings settings;
     readonly HudLayout layout;
+    readonly Keybindings keys;
     int tab;
     public bool Placement {get;private set;}
     public bool Open {get{return layout.Editing;}}
@@ -14,7 +15,7 @@ public sealed class GameSettingsMenu {
     static readonly Color Blue=new Color(.51f,.72f,1f);
     static readonly Color Panel=new Color(.085f,.145f,.22f,.98f);
     static readonly Color Background=new Color(.035f,.065f,.10f,.98f);
-    public GameSettingsMenu(GameSettings settings,HudLayout layout){this.settings=settings;this.layout=layout;}
+    public GameSettingsMenu(GameSettings settings,HudLayout layout,Keybindings keys){this.settings=settings;this.layout=layout;this.keys=keys;}
     public void Begin(){Placement=false;}
     public void End(){Placement=false;}
     public bool DragAllowed {get{return Placement && Screen.height-Input.mousePosition.y>55*Factor;}}
@@ -60,7 +61,7 @@ public sealed class GameSettingsMenu {
             float sw=Screen.width/Factor,sh=Screen.height/Factor;
             if(Placement){
                 Bubble(new Rect(0,0,sw,55),Background,0);
-                GUI.Label(new Rect(18,7,sw-230,40),"Drag the preview or resize its corner. F7 saves and closes.",label);
+                GUI.Label(new Rect(18,7,sw-230,40),"Drag the preview or resize its corner. "+keys.Label("settings")+" saves and closes.",label);
                 if(Button(new Rect(sw-194,10,178,34),"Back to settings")){Placement=false;layout.CancelDrag();}
                 return;
             }
@@ -103,7 +104,7 @@ public sealed class GameSettingsMenu {
                     Toggle(b,top+20+j*27,w,"radar_cat_"+category,category,25);
                 }
             }
-            GUI.Label(new Rect(x+24,y+465,712,32),string.IsNullOrEmpty(settings.Error)?"Changes save automatically  •  F7 closes  •  F5 enemies / F6 radar / F8 HUD":"Save failed: "+settings.Error,muted);
+            GUI.Label(new Rect(x+24,y+465,712,32),string.IsNullOrEmpty(settings.Error)?"Changes save automatically  •  "+keys.Label("settings")+" closes  •  "+keys.Label("enemies")+" enemies / "+keys.Label("radar")+" radar / "+keys.Label("hud")+" HUD":"Save failed: "+settings.Error,muted);
         }finally{GUI.matrix=old;GUI.color=color;GUI.depth=depth;}
     }
 }
