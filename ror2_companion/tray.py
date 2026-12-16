@@ -11,8 +11,6 @@ class Tray:
         self.error=''
         self.icon=None
         self.worker=None
-        self.hud=True
-        self.radar=True
         self.connected=False
     def start(self):
         if self.worker is not None and self.worker.is_alive():return
@@ -37,8 +35,6 @@ class Tray:
                 return lambda icon,item:self.commands.put(name)
             menu=pystray.Menu(
                 pystray.MenuItem('Open Companion',action('open'),default=True),
-                pystray.MenuItem('In-game overlay',action('hud'),checked=lambda item:self.hud),
-                pystray.MenuItem('Stage radar',action('radar'),checked=lambda item:self.radar),
                 pystray.Menu.SEPARATOR,
                 pystray.MenuItem('Check for updates',action('updates')),
                 pystray.MenuItem('Settings',action('settings')),
@@ -61,10 +57,10 @@ class Tray:
         finally:
             self.ready.clear()
             if not self.closing.is_set():self.commands.put('tray_failed')
-    def update(self,hud,radar,connected):
-        old=(self.hud,self.radar,self.connected)
-        self.hud,self.radar,self.connected=bool(hud),bool(radar),bool(connected)
-        if old!=(self.hud,self.radar,self.connected) and self.ready.is_set() and self.icon:
+    def update(self,connected):
+        old=self.connected
+        self.connected=bool(connected)
+        if old!=self.connected and self.ready.is_set() and self.icon:
             try:
                 self.icon.title='ROR2 Companion — '+('Game connected' if self.connected else 'Waiting for game')
                 self.icon.update_menu()

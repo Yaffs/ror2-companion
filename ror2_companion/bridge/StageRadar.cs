@@ -1,8 +1,5 @@
 using System;
-using System.IO;
-using Path = System.IO.Path;
 using System.Linq;
-using System.Globalization;
 using System.Collections.Generic;
 using System.Reflection;
 using RoR2;
@@ -21,16 +18,17 @@ public sealed class StageRadar {
         public Vector3 ScreenPoint;
         public float Distance;
     }
-    readonly string settings;
+    readonly GameSettings settings;
+    int settingsRevision=-1;
     readonly List<Target> targets=new List<Target>();
     readonly HashSet<int> seen=new HashSet<int>();
     readonly Dictionary<int,Sprite> icons=new Dictionary<int,Sprite>();
     readonly Dictionary<string,bool> filters=new Dictionary<string,bool>();
     readonly List<Visible> visibleTargets=new List<Visible>();
     readonly List<Rect> occupied=new List<Rect>();
-    static readonly string[] Categories={"Chest","Shrine","Newt","Printer","Scrapper","Drone","Shop","Barrel","Teleporter","Portal","Other"};
-    bool enabled=true, hidden=false, labels=true, distances=true;
-    bool enemyEnabled=true, enemyHidden=false, showStatus=false;
+    static readonly string[] Categories=GameSettings.Categories;
+    bool enabled=true, labels=true, distances=true;
+    bool enemyEnabled=true, showStatus=false;
     int enemyRange=100;
     float nextEnemies;
     readonly List<CharacterBody> enemies=new List<CharacterBody>();
@@ -39,7 +37,7 @@ public sealed class StageRadar {
     public string EnemyStatus {get;private set;}="Waiting for run";
     int range=0, maxMarkers=36;
     int runId=-1, stageId=-1, stageNumber=-1;
-    float nextScan, nextSettings, nextRefresh;
+    float nextScan, nextRefresh;
     const float MinScanSeconds=10f, MaxScanSeconds=240f, ScanStepSeconds=10f;
     float scanInterval=MinScanSeconds;
     string displayMode="Both";
@@ -69,8 +67,8 @@ public sealed class StageRadar {
     public int Displayed {get;private set;}
     public int ScanCount {get;private set;}
     public string Summary {get;private set;}="";
-    public StageRadar(string root) {
-        settings=Path.Combine(root,"hud.cfg");
+    public StageRadar(GameSettings settings) {
+        this.settings=settings;
         foreach(string c in Categories)filters[c]=true;
     }
     public void Start(){
@@ -86,44 +84,22 @@ public sealed class StageRadar {
         }
         Clear();
     }
-    public void Toggle(){hidden=!hidden;nextScan=0;nextRefresh=0;}
-    public void ToggleEnemies(){enemyHidden=!enemyHidden;nextEnemies=0;}
     public void ReadSettings(){
-        if(Time.unscaledTime<nextSettings)return;
-        nextSettings=Time.unscaledTime+1f;
-        if(!File.Exists(settings))return;
-        bool rescan=false;
-        foreach(string line in File.ReadAllLines(settings)){
-            var kv=line.Split(new[]{'='},2);
-            if(kv.Length!=2)continue;
-            int n;
-            switch(kv[0]){
-                case "radar_enabled":enabled=kv[1]=="1";break;
-                case "enemy_enabled":enemyEnabled=kv[1]=="1";break;
-                case "enemy_range":if(int.TryParse(kv[1],out n))enemyRange=Mathf.Clamp(n,50,200);break;
-                case "radar_status_badge":showStatus=kv[1]=="1";break;
-                case "radar_display":
-                    if(kv[1]=="Both"||kv[1]=="Outline"||kv[1]=="Icons")displayMode=kv[1];
-                    break;
-                case "radar_interval":
-                    if(float.TryParse(kv[1],NumberStyles.Float,CultureInfo.InvariantCulture,out float seconds)&&!float.IsNaN(seconds)&&!float.IsInfinity(seconds)){
-                        seconds=Mathf.Floor(Mathf.Clamp(seconds,MinScanSeconds,MaxScanSeconds)/ScanStepSeconds+.5f)*ScanStepSeconds;
-                        if(Mathf.Abs(seconds-scanInterval)>.001f){scanInterval=seconds;if(nextScan>0)nextScan=Time.unscaledTime+scanInterval;}
-                    }
-                    break;
-                case "radar_labels":labels=kv[1]=="1";break;
-                case "radar_distances":distances=kv[1]=="1";break;
-                case "radar_range":if(int.TryParse(kv[1],out n))range=Math.Max(0,Math.Min(1000,n));break;
-                case "radar_limit":if(int.TryParse(kv[1],out n))maxMarkers=Math.Max(8,Math.Min(80,n));break;
-                default:
-                    if(kv[0].StartsWith("radar_cat_",StringComparison.Ordinal)){
-                        string c=kv[0].Substring(10);
-                        if(filters.ContainsKey(c)&&filters[c]!=(kv[1]=="1")){filters[c]=kv[1]=="1";rescan=true;}
-                    }
-                    break;
-            }
+        if(settingsRevision==settings.Revision)return;settingsRevision=settings.Revision;
+        bool newEnabled=settings.Flag("radar_enabled"),newEnemy=settings.Flag("enemy_enabled");
+        int newEnemyRange=settings.Int("enemy_range");
+        if(enabled!=newEnabled){nextScan=0;nextRefresh=0;}
+        if(enemyEnabled!=newEnemy||enemyRange!=newEnemyRange)nextEnemies=0;
+        enabled=newEnabled;enemyEnabled=newEnemy;enemyRange=newEnemyRange;
+        showStatus=settings.Flag("radar_status_badge");displayMode=settings.Get("radar_display");
+        float seconds=Mathf.Floor(Mathf.Clamp(settings.Float("radar_interval"),MinScanSeconds,MaxScanSeconds)/ScanStepSeconds+.5f)*ScanStepSeconds;
+        if(Mathf.Abs(seconds-scanInterval)>.001f){scanInterval=seconds;if(nextScan>0)nextScan=Time.unscaledTime+scanInterval;}
+        labels=settings.Flag("radar_labels");distances=settings.Flag("radar_distances");
+        int newRange=settings.Int("radar_range");if(range!=newRange)nextRefresh=0;range=newRange;
+        maxMarkers=settings.Int("radar_limit");
+        foreach(string c in Categories)if(filters[c]!=settings.Flag("radar_cat_"+c)){
+            filters[c]=settings.Flag("radar_cat_"+c);nextScan=0;nextRefresh=0;
         }
-        if(rescan){nextScan=0;nextRefresh=0;}
     }
     void Clear(){
         enemies.Clear();enemyModels.Clear();EnemiesOutlined=0;nextEnemies=0;
@@ -280,7 +256,7 @@ public sealed class StageRadar {
     }
     void RefreshEnemies(){
         enemies.Clear();enemyModels.Clear();EnemiesOutlined=0;
-        if(!enemyEnabled||enemyHidden){EnemyStatus="Disabled";return;}
+        if(!enemyEnabled){EnemyStatus="Disabled";return;}
         if(!RoR2Application.isInSinglePlayer){EnemyStatus="Solo only";return;}
         if(!body){EnemyStatus="Waiting for player";return;}
         foreach(var other in CharacterBody.readOnlyInstancesList)
@@ -300,7 +276,7 @@ public sealed class StageRadar {
     }
     void RenderEnemies(OutlineHighlight outline){
         EnemiesOutlined=0;
-        if(!enemyEnabled||enemyHidden||!RoR2Application.isInSinglePlayer)return;
+        if(!enemyEnabled||!RoR2Application.isInSinglePlayer)return;
         foreach(var other in enemies){
             if(!EnemyEligible(other)||!enemyModels.TryGetValue(other.GetInstanceID(),out Renderer[] renderers))continue;
             bool added=false;
@@ -318,7 +294,7 @@ public sealed class StageRadar {
             if(renderCamera&&renderCamera!=camera)return;
             Outlined=0;lastOutlineFrame=Time.unscaledTime;
             outlinedRenderers.Clear();
-            if(enabled&&!hidden&&WantsOutline)foreach(var target in eligible){
+            if(enabled&&WantsOutline)foreach(var target in eligible){
                 if(Outlined>=maxMarkers)break;
                 if(!Current(target)||target.Renderers==null)continue;
                 if(range>0&&(target.Source.transform.position-body.transform.position).sqrMagnitude>range*range)continue;
@@ -396,8 +372,8 @@ public sealed class StageRadar {
         if(!body){Clear();nextScan=0;Status="Waiting for player";EnemyStatus="Waiting for player";return;}
         if(!camera||!camera.isActiveAndEnabled||camera.targetTexture!=null)camera=LocalCamera();
         if(Time.unscaledTime>=nextEnemies){nextEnemies=Time.unscaledTime+.5f;RefreshEnemies();}
-        if(!enemyEnabled||enemyHidden||!RoR2Application.isInSinglePlayer)EnemiesOutlined=0;
-        if(!enabled||hidden){targets.Clear();eligible.Clear();icons.Clear();seen.Clear();Outlined=0;Displayed=0;nextScan=0;Status=enabled?"Hidden by F6":"Disabled in settings";return;}
+        if(!enemyEnabled||!RoR2Application.isInSinglePlayer)EnemiesOutlined=0;
+        if(!enabled){targets.Clear();eligible.Clear();icons.Clear();seen.Clear();Outlined=0;Displayed=0;nextScan=0;Status="Disabled in settings";return;}
         if(Time.unscaledTime>=nextScan){
             nextScan=Time.unscaledTime+scanInterval;
             Scan();Error="";nextRefresh=0;
@@ -442,7 +418,7 @@ public sealed class StageRadar {
         }catch{return false;}
     }
     void DrawStatus(){
-        string message="RADAR  •  "+(!enabled?"Disabled":hidden?"Hidden":!string.IsNullOrEmpty(Error)?"Error — check diagnostics":!body?"Waiting for player":!camera?"Waiting for camera":Count+" found / "+Outlined+" outlined / "+Displayed+" icons"+(string.IsNullOrEmpty(OutlineError)?"":" / outline error"))+"  •  F6";
+        string message="RADAR  •  "+(!enabled?"Disabled":!string.IsNullOrEmpty(Error)?"Error — check diagnostics":!body?"Waiting for player":!camera?"Waiting for camera":Count+" found / "+Outlined+" outlined / "+Displayed+" icons"+(string.IsNullOrEmpty(OutlineError)?"":" / outline error"))+"  •  F6";
         GUI.color=Color.white;
         float w=Mathf.Min(Screen.width-16,textStyle.CalcSize(new GUIContent(message)).x+24);
         if(w<=0)return;
@@ -462,7 +438,7 @@ public sealed class StageRadar {
                 fallbackStyle=new GUIStyle(textStyle){fontSize=11};
             }
             if(showStatus)DrawStatus();
-            if(!enabled||hidden||!body||!camera||(!WantsIcons&&string.IsNullOrEmpty(OutlineError)&&outlineSubscribed&&Time.unscaledTime-lastOutlineFrame<=3f)){Displayed=0;return;}
+            if(!enabled||!body||!camera||(!WantsIcons&&string.IsNullOrEmpty(OutlineError)&&outlineSubscribed&&Time.unscaledTime-lastOutlineFrame<=3f)){Displayed=0;return;}
             visibleTargets.Clear();
             Vector3 origin=body.transform.position;
             foreach(var t in eligible){

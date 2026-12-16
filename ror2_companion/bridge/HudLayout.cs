@@ -7,7 +7,7 @@ using UnityEngine.UI;
 using System.Globalization;
 using UnityEngine;
 
-// Separate file prevents the desktop settings writer from overwriting in-game placement.
+// Game-owned placement file; persisted independently of feature preferences.
 public sealed class HudLayout {
     readonly string path;
     public bool Editing {get;private set;}
@@ -157,7 +157,9 @@ public sealed class HudLayout {
         Y=roomY>0?Mathf.Clamp01((position.y-margin)/roomY):0;
         Custom=true;
     }
-    public void Tick(bool right,float defaultScale){
+    public void CancelDrag(){gesture=Gesture.None;boundsReady=false;}
+    public void Reset(bool right,float defaultScale){CancelDrag();Custom=false;X=right?1f:0f;Y=.30f;Scale=Mathf.Clamp(defaultScale,.65f,1.8f);Save();}
+    public void Tick(bool right,float defaultScale,bool allowDrag){
         if(!Editing)return;
         int run=Run.instance?Run.instance.GetInstanceID():-1;
         if(!Application.isFocused||run!=editRun||editScene!=UnityEngine.SceneManagement.SceneManager.GetActiveScene().name||(Run.instance&&!RoR2Application.isInSinglePlayer)){
@@ -168,9 +170,8 @@ public sealed class HudLayout {
         if(editRun!=-1 && (!nativePause || PauseManager.pauseScreenInstance!=nativePause)){
             Finish();Notice="Native pause ended; layout saved.";return;
         }
-        if(Input.GetKeyDown(KeyCode.Home)){
-            gesture=Gesture.None;Custom=false;X=right?1f:0f;Y=.30f;Scale=Mathf.Clamp(defaultScale,.65f,1.8f);return;
-        }
+        if(!allowDrag){gesture=Gesture.None;return;}
+        if(Input.GetKeyDown(KeyCode.Home)){Reset(right,defaultScale);return;}
         if(!boundsReady)return;
         Vector3 input=Input.mousePosition;
         Vector2 mouse=new Vector2(input.x,Screen.height-input.y);

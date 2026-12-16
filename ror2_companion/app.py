@@ -5,7 +5,6 @@ from tkinter import ttk, messagebox, simpledialog, filedialog
 import updater
 import launcher
 import bridge_setup
-from radar_preferences import MIN_SCAN_SECONDS, MAX_SCAN_SECONDS, SCAN_STEP_SECONDS, normalize_scan_interval, format_scan_interval
 from tray import Tray
 from telemetry import decode, display, changes, FIELDS
 
@@ -119,20 +118,6 @@ def draw_icon(c,x,y,kind,ink):
     else:
         c.create_oval(x-8,y-8,x+8,y+8,outline=ink,width=2);c.create_oval(x-3,y-3,x+3,y+3,outline=ink,width=2)
 
-class Choices(tk.Frame):
-    def __init__(self,parent,var,options):
-        super().__init__(parent,bg=PANEL)
-        self.var=var;self.buttons={}
-        for option in options:
-            b=Pill(self,option,lambda v=option:var.set(v),selected=var.get()==option)
-            b.configure(width=62,height=38)
-            b.pack(side='left',fill='x',expand=True,padx=2)
-            self.buttons[option]=b
-        var.trace_add('write',self.sync)
-    def sync(self,*args):
-        for option,b in self.buttons.items():
-            b.selected=self.var.get()==option;b.redraw()
-
 class StatusPill(tk.Canvas):
     def __init__(self,parent,var):
         super().__init__(parent,bg=parent.cget('bg'),height=38,width=228,highlightthickness=0)
@@ -147,38 +132,6 @@ class StatusPill(tk.Canvas):
         rounded_shape(self,1,2,w-2,h-2,19,fill=self.fill,outline='')
         self.create_oval(13,h/2-4,21,h/2+4,fill=self.fg,outline='')
         self.create_text(29,h/2,anchor='w',text=self.var.get(),fill=self.fg,font=('Segoe UI',10,'bold'))
-
-class SmoothSlider(tk.Canvas):
-    def __init__(self,parent,title,var,lo,hi,increment=.01,formatter=None):
-        super().__init__(parent,bg=PANEL,height=51,highlightthickness=0,takefocus=True,cursor='hand2')
-        self.title=title;self.var=var;self.lo=lo;self.hi=hi
-        self.increment=increment;self.formatter=formatter or (lambda value:f'{value:.0%}')
-        self.bind('<Configure>',self.draw)
-        self.bind('<Button-1>',self.move);self.bind('<B1-Motion>',self.move)
-        self.bind('<Left>',lambda e:self.step(-self.increment));self.bind('<Right>',lambda e:self.step(self.increment))
-        self.bind('<Home>',lambda e:self.var.set(self.lo));self.bind('<End>',lambda e:self.var.set(self.hi))
-        self.bind('<FocusIn>',self.draw);self.bind('<FocusOut>',self.draw)
-        var.trace_add('write',lambda *args:self.draw())
-    def step(self,d):
-        self.set_value(self.var.get()+d)
-    def set_value(self,raw):
-        steps=round((raw-self.lo)/self.increment)
-        value=round(max(self.lo,min(self.hi,self.lo+steps*self.increment)),2)
-        if self.increment>=1:value=int(value)
-        if value!=self.var.get():self.var.set(value)
-    def move(self,e):
-        if self.focus_get()!=self:self.focus_set()
-        fraction=max(0,min(1,(e.x-12)/max(1,self.winfo_width()-24)))
-        self.set_value(self.lo+fraction*(self.hi-self.lo))
-    def draw(self,e=None):
-        self.delete('all');w=self.winfo_width()
-        if w<25:return
-        x=12+(w-24)*max(0,min(1,(self.var.get()-self.lo)/(self.hi-self.lo)))
-        self.create_text(1,10,anchor='w',text=self.title,fill=MUTED,font=('Segoe UI',10))
-        self.create_text(w-1,10,anchor='e',text=self.formatter(self.var.get()),fill=FG,font=('Segoe UI',10,'bold'))
-        self.create_line(12,34,w-12,34,fill=BORDER,width=7,capstyle='round')
-        self.create_line(12,34,x,34,fill=ACCENT,width=7,capstyle='round')
-        self.create_oval(x-8,26,x+8,42,fill=ACCENT,outline=FG if self.focus_get()==self else ACCENT)
 
 class Toggle(tk.Canvas):
     def __init__(self,parent,text,var):
@@ -210,25 +163,15 @@ class App:
         self.auto_bridge=tk.BooleanVar(value=True);self.bridge_retry=None;self.last_bridge_result=None
         self.status=tk.StringVar(value='Ready');self.link=tk.StringVar(value='Waiting for bridge')
         self.heartbeat=tk.StringVar(value='No valid packets received');self.ack=tk.StringVar(value='Settings not changed')
-        self.enabled=tk.BooleanVar(value=True);self.rules=tk.BooleanVar(value=True)
-        self.side=tk.StringVar(value='Right');self.opacity=tk.DoubleVar(value=.85);self.scale=tk.DoubleVar(value=1);self.picks=tk.StringVar(value='2')
-        self.show_expansions=tk.BooleanVar(value=False);self.show_artifacts=tk.BooleanVar(value=False)
-        self.enemy_enabled=tk.BooleanVar(value=True);self.enemy_range=tk.StringVar(value='100');self.radar_badge=tk.BooleanVar(value=False)
         self.choice_status=tk.StringVar(value='Item choice: not detected');self.last_choice=None
-        self.radar_enabled=tk.BooleanVar(value=True);self.radar_labels=tk.BooleanVar(value=True);self.radar_distances=tk.BooleanVar(value=True)
-        self.radar_range=tk.StringVar(value='All');self.radar_limit=tk.StringVar(value='36')
-        self.radar_interval=tk.IntVar(value=MIN_SCAN_SECONDS);self.radar_display=tk.StringVar(value='Both')
-        self.radar_filters={c:tk.BooleanVar(value=True) for c in ('Chest','Shrine','Newt','Printer','Scrapper','Drone','Shop','Barrel','Teleporter','Portal','Other')}
         self.radar_status=tk.StringVar(value='Stage radar: waiting for game')
         self.last_radar_stage=None
         self.close_to_tray=tk.BooleanVar(value=True)
         self.tray_status=tk.StringVar(value='Starting notification area…')
-        self.radar_metric=tk.StringVar(value='—');self.radar_sub=tk.StringVar(value='Waiting for scan')
-        self.bridge_metric=tk.StringVar(value='—');self.run_sub=tk.StringVar(value='Waiting for run')
         self.load()
         self.tray_queue=queue.Queue();self.tray=Tray(self.tray_queue,icon)
         self.hidden=False;self.closing=False;self.save_job=None
-        self.previous={};self.stamp=None;self.packets=0;self.connected=False;self.saved_at=None
+        self.previous={};self.stamp=None;self.packets=0;self.connected=False
         self.values={k:tk.StringVar(value='Not detected') for k in FIELDS}
         style=ttk.Style();style.theme_use('clam')
         style.configure('TCheckbutton',background=PANEL,foreground=FG)
@@ -245,11 +188,11 @@ class App:
         self.indicator=StatusPill(top,self.link);self.indicator.pack(side='right')
         nav=tk.Frame(header.body,bg=HEADER);nav.pack(fill='x')
         self.nav={}
-        for title,ico in zip(('Overview','Overlay','Stage radar','Live detection','Updates','Settings'),('home','hud','radar','pulse','download','gear')):
-            p=Pill(nav,title,lambda t=title:self.navigate(t),selected=title=='Overview',nav_icon=ico)
+        for title,ico in zip(('Live detection','Updates','Settings'),('pulse','download','gear')):
+            p=Pill(nav,title,lambda t=title:self.navigate(t),selected=title=='Live detection',nav_icon=ico)
             p.configure(height=37,width=140);p.pack(side='left',fill='x',expand=True,padx=3);self.nav[title]=p
         heading=tk.Frame(root,bg=BG);heading.pack(fill='x',padx=34,pady=(6,12))
-        self.page_title=tk.StringVar(value='Overview');self.page_sub=tk.StringVar(value='Live run status and quick controls')
+        self.page_title=tk.StringVar(value='Live detection');self.page_sub=tk.StringVar(value='Inspect incoming game telemetry and activity')
         tk.Label(heading,textvariable=self.page_title,font=('Segoe UI',25,'bold'),bg=BG,fg=FG).pack(anchor='w')
         tk.Label(heading,textvariable=self.page_sub,font=('Segoe UI',11),bg=BG,fg=MUTED).pack(anchor='w')
         shell=tk.Frame(root,bg=BG);shell.pack(fill='both',expand=True,padx=34)
@@ -272,80 +215,8 @@ class App:
             for i,card in enumerate(items):
                 parent.columnconfigure(i,weight=1,uniform='cards')
                 card.grid(row=0,column=i,sticky='nsew',padx=(0 if i==0 else 6,0 if i==len(items)-1 else 6),pady=(0,12))
-        def metric(parent,title,var,subvar,ico):
-            c=Card(parent);b=c.body
-            row=tk.Frame(b,bg=PANEL);row.pack(fill='x')
-            tk.Label(row,text=title,bg=PANEL,fg=MUTED,font=('Segoe UI',10)).pack(side='left')
-            glyph=tk.Canvas(row,width=24,height=24,bg=PANEL,highlightthickness=0);glyph.pack(side='right');draw_icon(glyph,12,12,ico,ACCENT)
-            tk.Label(b,textvariable=var,bg=PANEL,fg=FG,font=('Segoe UI',21,'bold'),anchor='w').pack(fill='x')
-            tk.Label(b,textvariable=subvar,bg=PANEL,fg=MUTED,font=('Segoe UI',10),anchor='w').pack(fill='x',pady=(5,0))
-            return c
-        ov=self.pages['Overview']
-        metrics=tk.Frame(ov,bg=BG);metrics.pack(fill='x')
-        self.survivor_metric=tk.StringVar(value='—')
-        self.bridge_sub=tk.StringVar(value='Last valid packet')
-        columns(metrics,[metric(metrics,'Current survivor',self.survivor_metric,self.run_sub,'hud'),metric(metrics,'Stage radar',self.radar_metric,self.radar_sub,'radar'),metric(metrics,'Live bridge',self.bridge_metric,self.bridge_sub,'pulse')])
-        lower=tk.Frame(ov,bg=BG);lower.pack(fill='x')
-        quick=make_card(lower,'Quick controls','Manage the in-game experience')
-        activity=make_card(lower,'Run activity','Recent detections')
-        columns(lower,[quick,activity])
-        Toggle(quick.body,'In-game overlay',self.enabled).pack(fill='x',pady=5)
-        Toggle(quick.body,'Stage radar',self.radar_enabled).pack(fill='x',pady=5)
-        Toggle(quick.body,'Close to system tray',self.close_to_tray).pack(fill='x',pady=5)
-        SmoothSlider(quick.body,'HUD opacity',self.opacity,.35,1).pack(fill='x',pady=9)
-        self.button(quick.body,'Overlay settings',lambda:self.navigate('Overlay')).pack(fill='x',pady=(12,0))
-        self.recent_rows=[]
-        for i in range(4):
-            row=tk.Frame(activity.body,bg=PANEL);row.pack(fill='x',pady=4)
-            symbol=tk.Canvas(row,width=32,height=32,bg=PANEL,highlightthickness=0);symbol.pack(side='left',padx=(0,10))
-            rounded_shape(symbol,1,1,31,31,9,fill=SOFT,outline='')
-            draw_icon(symbol,16,16,('radar','hud','pulse','pulse')[i],ACCENT)
-            labels=tk.Frame(row,bg=PANEL);labels.pack(side='left',fill='x',expand=True)
-            title_var=tk.StringVar(value='No game activity yet' if i==0 else '—')
-            detail_var=tk.StringVar(value='Launch the modded game' if i==0 else '')
-            tk.Label(labels,textvariable=title_var,bg=PANEL,fg=FG,font=('Segoe UI',10,'bold'),anchor='w',wraplength=365,justify='left').pack(fill='x')
-            tk.Label(labels,textvariable=detail_var,bg=PANEL,fg=MUTED,font=('Segoe UI',9),anchor='w').pack(fill='x')
-            self.recent_rows.append((title_var,detail_var))
-        self.button(activity.body,'View live detection',lambda:self.navigate('Live detection')).pack(fill='x',pady=(12,0))
-        overlay=self.pages['Overlay']
-        a=make_card(overlay,'Overlay behavior','Visibility and contextual recommendations')
-        b=make_card(overlay,'Appearance & layout','Customize the in-game HUD')
-        columns(overlay,[a,b]);left=a.body;right=b.body
-        Toggle(left,'In-game HUD',self.enabled).pack(fill='x',pady=4)
-        Toggle(left,'Show run settings',self.rules).pack(fill='x',pady=4)
-        tk.Label(left,text='Recommendations appear only when you open a Command essence. F8 toggles them.',bg=PANEL,fg=MUTED,wraplength=400,justify='left').pack(anchor='w',pady=6)
-        Toggle(left,'Show expansions',self.show_expansions).pack(fill='x',pady=3)
-        Toggle(left,'Show artifacts',self.show_artifacts).pack(fill='x',pady=3)
-        self.label(left,'Recommendations per rarity');Choices(left,self.picks,['1','2','3','4']).pack(fill='x')
-        self.label(right,'Default position');Choices(right,self.side,['Left','Right']).pack(fill='x')
-        for title,var,lo,hi in [('Opacity',self.opacity,.35,1),('Scale',self.scale,.75,1.5)]:
-            SmoothSlider(right,title,var,lo,hi).pack(fill='x',pady=5)
-        self.button(right,'Reset in-game layout',self.reset_layout).pack(fill='x',pady=8)
-        tk.Label(right,text='F7 native pause & edit (solo) • drag panel to move\nDrag lower-right corner to resize • F7 saves\nHome reset • F8 hide/show',bg=PANEL,fg=MUTED,wraplength=400,justify='left').pack(anchor='w')
-        self.button(right,'Save HUD settings',self.save).pack(fill='x',pady=(12,0))
-        radar=self.pages['Stage radar']
-        a=make_card(radar,'Marker settings','Manage detection and visibility')
-        b=make_card(radar,'Interactable categories','Select which objects to highlight')
-        columns(radar,[a,b]);left=a.body;right=b.body
-        Toggle(left,'Highlight stage interactables (F6)',self.radar_enabled).pack(fill='x',pady=3)
-        Toggle(left,'Show names',self.radar_labels).pack(fill='x',pady=3)
-        Toggle(left,'Show distances',self.radar_distances).pack(fill='x',pady=3)
-        self.label(left,'Display style');Choices(left,self.radar_display,['Outline','Both','Icons']).pack(fill='x')
-        SmoothSlider(left,'Scan interval',self.radar_interval,MIN_SCAN_SECONDS,MAX_SCAN_SECONDS,increment=SCAN_STEP_SECONDS,formatter=format_scan_interval).pack(fill='x',pady=5)
-        ticks=tk.Frame(left,bg=PANEL);ticks.pack(fill='x')
-        tk.Label(ticks,text='10s',bg=PANEL,fg=MUTED).pack(side='left')
-        tk.Label(ticks,text='4m',bg=PANEL,fg=MUTED).pack(side='right')
-        tk.Label(left,text='New stages scan immediately. Highlights remain active between scans.',bg=PANEL,fg=MUTED,wraplength=400,justify='left').pack(anchor='w',pady=5)
-        self.label(left,'Marker range (m)');Choices(left,self.radar_range,['100','200','All']).pack(fill='x')
-        self.label(left,'Maximum highlighted objects / icons');Choices(left,self.radar_limit,['18','36','60']).pack(fill='x')
-        tk.Label(left,textvariable=self.radar_status,bg=PANEL,fg=ACCENT,wraplength=400,justify='left').pack(anchor='w',pady=12)
-        self.button(left,'Save radar settings',self.save).pack(fill='x')
-        for c,var in self.radar_filters.items():Toggle(right,c,var).pack(fill='x',pady=1)
-        self.label(right,'Enemy outlines (solo only)',15,FG)
-        Toggle(right,'Outline hostile mobs (F5)',self.enemy_enabled).pack(fill='x',pady=3)
-        self.label(right,'Enemy range (m)');Choices(right,self.enemy_range,['50','100','150','200']).pack(fill='x')
-        Toggle(left,'Show radar status badge in game',self.radar_badge).pack(fill='x',pady=3)
         live=self.pages['Live detection']
+        tk.Label(live,text='In-game settings: press F7 in Risk of Rain 2.',bg=BG,fg=ACCENT,font=('Segoe UI',11)).grid(row=1,column=0,columnspan=2,sticky='w',pady=8)
         a=make_card(live,'Run telemetry','Values decoded from the bridge')
         b=make_card(live,'Session diagnostics','Latest packet and activity history')
         columns(live,[a,b]);left=a.body;right=b.body
@@ -407,20 +278,20 @@ class App:
         columns(settings,[a,b])
         Toggle(a.body,'Close window to system tray',self.close_to_tray).pack(fill='x',pady=6)
         tk.Label(a.body,textvariable=self.tray_status,bg=PANEL,fg=ACCENT,wraplength=400,justify='left').pack(anchor='w',pady=6)
-        tk.Label(a.body,text='Use the tray icon to reopen, toggle overlay and radar, check updates or exit. Detection continues while hidden.',bg=PANEL,fg=MUTED,wraplength=400,justify='left').pack(anchor='w',pady=6)
+        tk.Label(a.body,text='Use the tray icon to reopen, check updates or exit. Detection continues while hidden.',bg=PANEL,fg=MUTED,wraplength=400,justify='left').pack(anchor='w',pady=6)
         self.button(a.body,'Hide to tray',self.hide_to_tray).pack(fill='x',pady=4)
         self.button(a.body,'Exit Companion',self.exit_requested).pack(fill='x',pady=4)
-        tk.Label(b.body,text='F5  Enemy outlines (solo)\nF6  Stage radar\nF7  Native pause & edit overlay (solo)\nF8  Toggle recommendation HUD',bg=PANEL,fg=FG,justify='left').pack(anchor='w',pady=8)
+        tk.Label(b.body,text='F5  Enemy outlines (solo)\nF6  Stage radar\nF7  In-game settings (solo / lobby)\nF8  Toggle recommendation HUD',bg=PANEL,fg=FG,justify='left').pack(anchor='w',pady=8)
         self.button(b.body,'Open data folder',lambda:os.startfile(ROOT)).pack(fill='x',pady=4)
         self.button(b.body,'Copy diagnostics',self.copy_diagnostics).pack(fill='x',pady=4)
         footer=tk.Frame(root,bg=BG);footer.pack(fill='x',padx=34,pady=8)
         tk.Label(footer,textvariable=self.ack,bg=BG,fg=MUTED).pack(side='left')
-        tk.Label(footer,text='HORIZON  •  F5 Enemies    F6 Radar    F7 Edit    F8 HUD',bg=BG,fg=MUTED).pack(side='right')
-        self.nav_target='Overview'
-        self.navigate('Overview')
+        tk.Label(footer,text='HORIZON  •  F7 In-game settings',bg=BG,fg=MUTED).pack(side='right')
+        self.nav_target='Live detection'
+        self.navigate('Live detection')
         self.root.protocol('WM_DELETE_WINDOW',self.close_window)
         self.root.bind('<Destroy>',self.on_destroy,add='+')
-        for var in [self.enabled,self.rules,self.side,self.opacity,self.scale,self.picks,self.show_expansions,self.show_artifacts,self.enemy_enabled,self.enemy_range,self.radar_badge,self.radar_enabled,self.radar_labels,self.radar_distances,self.radar_range,self.radar_limit,self.radar_interval,self.radar_display,self.close_to_tray,self.auto_bridge,*self.radar_filters.values()]:
+        for var in [self.close_to_tray,self.auto_bridge]:
             var.trace_add('write',self.schedule_save)
         if '--smoke-test' not in sys.argv:
             self.tray.start()
@@ -438,7 +309,7 @@ class App:
             self.root.after_cancel(self.save_job);self.save_job=None
             self.save()
     def clear_activity(self):
-        self.history.delete(0,'end');self.refresh_activity()
+        self.history.delete(0,'end')
     def restore_window(self):
         self.hidden=False;self.root.deiconify();self.root.lift()
         try:self.root.focus_force()
@@ -477,13 +348,11 @@ class App:
             if cmd=='open':self.restore_window()
             elif cmd=='settings':self.restore_window();self.navigate('Settings')
             elif cmd=='updates':self.restore_window();self.navigate('Updates');self.update_check()
-            elif cmd=='hud':self.enabled.set(not self.enabled.get());self.flush_settings()
-            elif cmd=='radar':self.radar_enabled.set(not self.radar_enabled.get());self.flush_settings()
             elif cmd=='exit':self.exit_requested()
             elif cmd=='tray_failed':
                 if self.hidden:self.restore_window()
         if self.closing:return
-        self.tray.update(self.enabled.get(),self.radar_enabled.get(),self.connected)
+        self.tray.update(self.connected)
         self.tray_status.set('Tray icon ready • background monitoring active' if self.tray.ready.is_set() else ('Tray unavailable: '+self.tray.error if self.tray.error else 'Notification area not ready'))
         self.root.after(150,self.poll_tray)
     def scroll(self,event):
@@ -508,7 +377,7 @@ class App:
         self.scroll_job=None;self.scroll_target=None;self.nav_target=title
         for page in self.pages.values():page.pack_forget()
         self.pages[title].pack(fill='x',expand=True)
-        subtitles={'Overview':'Live run status and quick controls','Overlay':'Customize size, visibility and recommendations','Stage radar':'Control world markers and clutter','Live detection':'Inspect incoming game telemetry and activity','Updates':'Manage application releases and the game bridge','Settings':'Background operation and preferences'}
+        subtitles={'Live detection':'Inspect incoming game telemetry and activity','Updates':'Manage application releases and the game bridge','Settings':'Background operation and preferences'}
         self.page_title.set(title);self.page_sub.set(subtitles[title])
         for name,button in self.nav.items():
             button.selected=name==title;button.redraw()
@@ -520,15 +389,6 @@ class App:
     def log(self,text):
         self.history.insert(0,time.strftime('%H:%M:%S')+'  '+text)
         if self.history.size()>150:self.history.delete(150,'end')
-        self.refresh_activity()
-    def refresh_activity(self):
-        events=self.history.get(0,3)
-        for i,(title,detail) in enumerate(self.recent_rows):
-            if i<len(events):
-                time_text,sep,message=events[i].partition('  ')
-                title.set(message if sep else events[i]);detail.set(time_text if sep else '')
-            else:
-                title.set('No game activity yet' if i==0 else '—');detail.set('Launch the modded game' if i==0 else '')
     def poll(self):
         self.poll_bridge()
         try:
@@ -544,10 +404,6 @@ class App:
                 for k,v in decoded.items():
                     self.values[k].set(('✓  ' if v is not None else '')+display(v))
                     self.field_labels[k].configure(fg=ACCENT if v is not None else MUTED)
-                self.survivor_metric.set(display(decoded.get('survivor')) if decoded.get('survivor') else '—')
-                self.run_sub.set('Stage '+display(decoded.get('stage'))+' • '+display(decoded.get('difficulty')) if decoded.get('stage') is not None else 'Waiting for run')
-                self.radar_metric.set(str(raw.get('radar_count',0))+' found' if raw.get('radar_status') else '—')
-                self.radar_sub.set(str(raw.get('radar_outlined',0))+' outlined • '+str(raw.get('radar_displayed',0))+' icons' if raw.get('radar_status') else 'Waiting for scan')
                 bridge=raw.get('bridge_version','legacy')
                 self.link.set('Live bridge • '+bridge)
                 self.hud_status.set('HUD: '+str(raw.get('hud_status','Old bridge — reinstall recommended')))
@@ -580,6 +436,7 @@ class App:
                 if raw.get('radar_outline_error'): details.append('Outline error: '+str(raw['radar_outline_error']))
                 if raw.get('enemy_status'): details.append('Enemies: '+str(raw['enemy_status'])+' • '+str(raw.get('enemy_outlined',0))+' outlined')
                 if raw.get('radar_error'): details.append('Radar error: '+str(raw['radar_error']))
+                if raw.get('settings_error'): details.append('Game settings: '+str(raw['settings_error']))
                 if raw.get('layout_error'): details.append('Layout error: '+str(raw['layout_error']))
                 if raw.get('choice_detail'): details.append('Picker: '+str(raw['choice_detail']))
                 if raw.get('hud_frames') is not None: details.insert(0,'Draw frames: '+str(raw['hud_frames']))
@@ -587,11 +444,9 @@ class App:
                 if details: self.hud_status.set(self.hud_status.get()+'\n'+'\n'.join(details))
                 self.indicator.set_colors(bg=SOFT,fg=ACCENT)
             self.heartbeat.set(f'Last packet {age:.1f}s ago  •  {self.packets} reads')
-            self.bridge_metric.set(f'{age:.1f}s');self.bridge_sub.set('Last valid packet')
         except (OSError,ValueError,TypeError) as exc:
             if self.connected:self.log('Connection interrupted: '+str(exc))
             self.connected=False
-            self.survivor_metric.set('—');self.run_sub.set('Waiting for run');self.radar_metric.set('—');self.radar_sub.set('Waiting for scan');self.bridge_metric.set('—');self.bridge_sub.set('No fresh packet')
             self.link.set('Waiting / stale bridge')
             self.radar_status.set('Stage radar: no fresh game data');self.last_radar_stage=None
             self.hud_status.set('HUD: no fresh game data')
@@ -603,36 +458,22 @@ class App:
                 self.field_labels[k].configure(fg=MUTED)
         self.root.after(1000,self.poll)
     def load(self):
+        # Legacy HUD file is read-only during migration. Never write gameplay settings.
         try:
-            d=dict(line.split('=',1) for line in (ROOT/'hud.cfg').read_text().splitlines() if '=' in line)
+            path=ROOT/'companion.cfg'
+            source=path if path.is_file() else ROOT/'hud.cfg'
+            d=dict(line.split('=',1) for line in source.read_text().splitlines() if '=' in line)
             self.close_to_tray.set(d.get('close_to_tray','1')=='1')
             self.auto_bridge.set(d.get('auto_bridge','1')=='1')
-            self.radar_enabled.set(d.get('radar_enabled','1')=='1');self.radar_labels.set(d.get('radar_labels','1')=='1');self.radar_distances.set(d.get('radar_distances','1')=='1')
-            self.radar_display.set(d.get('radar_display') if d.get('radar_display') in ('Outline','Both','Icons') else 'Both')
-            self.radar_interval.set(normalize_scan_interval(d.get('radar_interval')))
-            self.radar_range.set(d.get('radar_range') if d.get('radar_range') in ('100','200') else 'All')
-            self.radar_limit.set(d.get('radar_limit') if d.get('radar_limit') in ('18','36','60') else '36')
-            for c,var in self.radar_filters.items():var.set(d.get('radar_cat_'+c,'1')=='1')
-            self.enabled.set(d.get('enabled','1')=='1');self.rules.set(d.get('rules','1')=='1')
-            self.show_expansions.set(d.get('expansions','0')=='1');self.show_artifacts.set(d.get('artifacts','0')=='1')
-            self.enemy_enabled.set(d.get('enemy_enabled','1')=='1');self.radar_badge.set(d.get('radar_status_badge','0')=='1')
-            self.enemy_range.set(d.get('enemy_range') if d.get('enemy_range') in ('50','100','150','200') else '100')
-            self.side.set('Right' if d.get('right','1')=='1' else 'Left')
-            self.opacity.set(float(d.get('opacity','.85')));self.scale.set(float(d.get('scale','1')));self.picks.set(d.get('picks','2'))
-        except (OSError,ValueError): pass
+        except (OSError,ValueError):pass
     def save(self):
         if self.save_job is not None:self.root.after_cancel(self.save_job);self.save_job=None
         try:
-            tmp=ROOT/'hud.cfg.tmp'
-            tmp.write_text('\n'.join([f'enabled={int(self.enabled.get())}',f'rules={int(self.rules.get())}',f'right={int(self.side.get()=="Right")}',f'opacity={self.opacity.get()}',f'scale={self.scale.get()}',f'picks={self.picks.get()}',f'expansions={int(self.show_expansions.get())}',f'artifacts={int(self.show_artifacts.get())}',f'enemy_enabled={int(self.enemy_enabled.get())}',f'enemy_range={self.enemy_range.get()}',f'radar_status_badge={int(self.radar_badge.get())}',f'close_to_tray={int(self.close_to_tray.get())}',f'auto_bridge={int(self.auto_bridge.get())}',f'radar_enabled={int(self.radar_enabled.get())}',f'radar_labels={int(self.radar_labels.get())}',f'radar_distances={int(self.radar_distances.get())}',f'radar_range={0 if self.radar_range.get()=="All" else self.radar_range.get()}',f'radar_limit={self.radar_limit.get()}',f'radar_interval={normalize_scan_interval(self.radar_interval.get())}',f'radar_display={self.radar_display.get()}',*[f'radar_cat_{c}={int(var.get())}' for c,var in self.radar_filters.items()]]),encoding='ascii')
-            os.replace(tmp,ROOT/'hud.cfg')
-            self.ack.set('Settings saved locally')
-        except OSError as e: messagebox.showerror('HUD',str(e),parent=self.root)
-    def reset_layout(self):
-        try:
-            (ROOT/'hud-layout.cfg').unlink(missing_ok=True)
-            self.ack.set('Layout reset — game will use desktop defaults (exit F7 edit mode first)')
-        except OSError as e: messagebox.showerror('Layout reset',str(e),parent=self.root)
+            tmp=ROOT/'companion.cfg.tmp'
+            tmp.write_text(f'close_to_tray={int(self.close_to_tray.get())}\nauto_bridge={int(self.auto_bridge.get())}\n',encoding='ascii')
+            os.replace(tmp,ROOT/'companion.cfg')
+            self.ack.set('Companion settings saved')
+        except OSError as e:messagebox.showerror('Companion settings',str(e),parent=self.root)
     def copy_diagnostics(self):
         lines=['Companion '+VERSION,self.link.get(),self.heartbeat.get(),self.hud_status.get()]
         for name in ('run.json','bridge-build.log'):
@@ -842,8 +683,9 @@ def main():
         if args.smoke_test:
             import pystray
             from PIL import Image
+            assert tuple(app.pages)==('Live detection','Updates','Settings')
             for page in app.pages:app.navigate(page)
-            app.navigate('Overview')
+            app.navigate('Live detection')
             app.tray.ready.set();app.hide_to_tray();assert app.hidden
             app.restore_window();assert not app.hidden
             app.tray.ready.clear()

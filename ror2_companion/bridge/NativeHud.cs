@@ -7,15 +7,23 @@ using RoR2;
 using UnityEngine;
 
 public sealed class NativeHud {
-    readonly string settings;
+    readonly GameSettings settings;
+    int settingsRevision=-1;
     readonly HudLayout layout;
-    public string LayoutStatus {get{return layout.Editing ? (layout.Paused?"Editing — paused":"Editing") : !string.IsNullOrEmpty(layout.Notice)?layout.Notice:layout.Custom ? "Custom" : "Desktop default";}}
+    readonly GameSettingsMenu menu;
+    public bool MenuOpen {get{return menu.Open;}}
+    public string LayoutStatus {get{return layout.Editing ? (layout.Paused?"Editing — paused":"Editing") : !string.IsNullOrEmpty(layout.Notice)?layout.Notice:layout.Custom ? "Custom" : "Game default";}}
     public string LayoutError {get{return layout.Error;}}
-    public void LayoutHotkey() {if(Input.GetKeyDown(KeyCode.F7)){hiddenByHotkey=false;layout.Toggle(right,scale);}layout.Tick(right,scale);}
+    public void LayoutHotkey() {
+        ReadSettings();
+        if(Input.GetKeyDown(KeyCode.F7)){if(layout.Editing){layout.Finish();menu.End();}else{layout.Toggle(right,scale);menu.Begin();}}
+        layout.Tick(right,scale,menu.DragAllowed);
+        if(!layout.Editing)menu.End();
+    }
+    public void DrawMenu(){menu.Draw();}
     public void SaveLayout() {layout.Finish();}
     public void KeepEditorCursor(){layout.KeepCursor();}
     bool visible = true, showRules = true, right = true;
-    bool hiddenByHotkey;
     bool showExpansions=false, showArtifacts=false;
     public PickupContext Choice {get;private set;} = PickupContext.Empty();
     List<Tuple<string,string,double>> ranked = new List<Tuple<string,string,double>>();
@@ -32,9 +40,9 @@ public sealed class NativeHud {
     float lastDraw = -100f;
     public int Frames { get; private set; }
     public string RuleError { get; private set; } = "";
-    public string Status { get { return layout.Editing ? "Editing overlay layout" : !visible ? "Disabled in settings" : hiddenByHotkey ? "Hidden by F8" : !ShouldShow ? "Hidden — waiting for Command selection" : drawn && Time.realtimeSinceStartup-lastDraw<3f ? (active ? "Rendered in game" : "Lobby test rendered") : "Waiting for Unity draw"; } }
+    public string Status { get { return layout.Editing ? "In-game settings open" : !visible ? "Disabled in settings" : !ShouldShow ? "Hidden — waiting for Command selection" : drawn && Time.realtimeSinceStartup-lastDraw<3f ? (active ? "Rendered in game" : "Lobby test rendered") : "Waiting for Unity draw"; } }
     bool ShouldShow {get{return active && PickupObserver.CommandEnabled && Choice.Kind=="selection";}}
-    public NativeHud(string root) { settings = System.IO.Path.Combine(root, "hud.cfg"); layout=new HudLayout(root); }
+    public NativeHud(string root,GameSettings settings) { this.settings=settings; layout=new HudLayout(root);menu=new GameSettingsMenu(settings,layout);ReadSettings(); }
     static object Member(object obj, string name) {
         if (obj == null) return null;
         var t = obj.GetType();
@@ -107,33 +115,17 @@ public sealed class NativeHud {
                 known = true;
             }
         } catch (Exception e) { known = false; RuleError = e.Message; }
-        RulesJson = ",\"phase\":"+Q(phase)+",\"difficulty\":"+Q(difficulty)+",\"rules_known\":"+(known?"true":"false")+",\"expansions\":"+Names(expansions)+",\"artifacts\":"+Names(artifacts)+",\"bridge_version\":\"0.2.22\"";
+        RulesJson = ",\"phase\":"+Q(phase)+",\"difficulty\":"+Q(difficulty)+",\"rules_known\":"+(known?"true":"false")+",\"expansions\":"+Names(expansions)+",\"artifacts\":"+Names(artifacts)+",\"bridge_version\":\"0.2.23\"";
         rulesKnown = known;
     }
     bool rulesKnown;
     public void ReadSettings() {
-        layout.Load();
-        try {
-            if (!File.Exists(settings)) return;
-            foreach (var line in File.ReadAllLines(settings)) {
-                var kv = line.Split(new[]{'='},2);
-                if(kv.Length!=2) continue;
-                float f; int n;
-                switch(kv[0]) {
-                    case "enabled": visible=kv[1]=="1"; break;
-                    case "rules": showRules=kv[1]=="1"; break;
-                    case "expansions": showExpansions=kv[1]=="1"; break;
-                    case "artifacts": showArtifacts=kv[1]=="1"; break;
-                    case "right": right=kv[1]=="1"; break;
-                    case "opacity": if(float.TryParse(kv[1],System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out f)) opacity=Mathf.Clamp(f,.35f,1f); break;
-                    case "scale": if(float.TryParse(kv[1],System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out f)) scale=Mathf.Clamp(f,.75f,1.5f); break;
-                    case "picks": if(int.TryParse(kv[1],out n)) picks=Math.Max(1,Math.Min(4,n)); break;
-                }
-            }
-        } catch(IOException) {}
+        if(settingsRevision==settings.Revision)return;settingsRevision=settings.Revision;
+        visible=settings.Flag("enabled");showRules=settings.Flag("rules");
+        showExpansions=settings.Flag("expansions");showArtifacts=settings.Flag("artifacts");
+        right=settings.Flag("right");opacity=settings.Float("opacity");scale=settings.Float("scale");picks=settings.Int("picks");
     }
     public void Clear() { if(active) drawn=false; active=false; SetChoice(PickupContext.Empty()); }
-    public void Toggle() { layout.Finish(); hiddenByHotkey=!hiddenByHotkey; drawn=false; }
     public void Snapshot(string s,int st,Dictionary<string,int> inv) {
         survivor=s;stage=st;active=true;ranked=ItemAdvisor.Rank(s,st,difficulty,artifacts,inv);
     }
@@ -192,7 +184,7 @@ public sealed class NativeHud {
     }
     // Layout is calculated before drawing, so long item names and rule labels wrap.
     public bool Draw() {
-        if((!layout.Editing&&(!visible||hiddenByHotkey))||Event.current==null||Event.current.type!=EventType.Repaint)return false;
+        if((layout.Editing&&!menu.Placement)||(!layout.Editing&&!visible)||Event.current==null||Event.current.type!=EventType.Repaint)return false;
         if(!layout.Editing&&!ShouldShow){drawn=false;return false;}
         if(Screen.width<1||Screen.height<1)return false;
         float baseFactor=Mathf.Min(Screen.width/1920f,Screen.height/1080f);

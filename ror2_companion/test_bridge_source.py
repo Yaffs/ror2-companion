@@ -27,16 +27,16 @@ class BridgeSourceTests(unittest.TestCase):
         self.assertIn('radar?.Dispose();',bridge)
         self.assertIn('outline.AddHighlight(renderer,Tint(target.Category))',radar)
         self.assertIn('nextScan=Time.unscaledTime+scanInterval;',radar)
-        self.assertIn('CultureInfo.InvariantCulture,out float seconds',radar)
+        menu=(root/'bridge'/'GameSettingsMenu.cs').read_text(encoding='utf-8-sig')
         for key in ('radar_interval','radar_display'):
-            self.assertIn('case "'+key+'"',radar)
-            self.assertIn("d.get('"+key+"')",app)
-            self.assertIn("f'"+key+"=",app)
+            self.assertIn('"'+key+'"',radar)
+            self.assertIn('"'+key+'"',menu)
+            self.assertNotIn("f'"+key+"=",app)
 
     def test_radar_scan_bounds(self):
         radar=(Path(__file__).parent/'bridge'/'StageRadar.cs').read_text(encoding='utf-8-sig')
         self.assertIn('MinScanSeconds=10f, MaxScanSeconds=240f, ScanStepSeconds=10f',radar)
-        self.assertIn('Mathf.Clamp(seconds,MinScanSeconds,MaxScanSeconds)',radar)
+        self.assertIn('Mathf.Clamp(settings.Float("radar_interval"),MinScanSeconds,MaxScanSeconds)',radar)
 
     def test_mouse_editor_wiring(self):
         root=Path(__file__).parent/'bridge'
@@ -73,3 +73,19 @@ class BridgeSourceTests(unittest.TestCase):
         self.assertIn('BossAdvisor.Bonus',advisor)
         self.assertIn('RenderEnemies(outline);',radar)
         self.assertIn('!RoR2Application.isInSinglePlayer',radar)
+
+    def test_game_settings_ownership(self):
+        root=Path(__file__).parent
+        config=(root/'bridge'/'GameSettings.cs').read_text(encoding='utf-8-sig')
+        app=(root/'app.py').read_text(encoding='utf-8-sig')
+        menu=(root/'bridge'/'GameSettingsMenu.cs').read_text(encoding='utf-8-sig')
+        tray=(root/'tray.py').read_text(encoding='utf-8-sig')
+        self.assertIn('game-settings.cfg',config)
+        self.assertIn('hud.cfg',config)
+        self.assertIn("ROOT/'companion.cfg'",app)
+        self.assertNotIn("ROOT/'hud.cfg.tmp'",app)
+        self.assertNotIn("self.pages['Overlay']",app)
+        self.assertNotIn("self.pages['Stage radar']",app)
+        self.assertNotIn("MenuItem('In-game overlay'",tray)
+        self.assertIn('layout.Finish();End();',menu)
+        self.assertIn('layout.CancelDrag()',menu)
